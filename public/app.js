@@ -5,6 +5,7 @@ import {
   ImageSegmenter,
 } from './vendor/tasks-vision/vision_bundle.mjs';
 import { evaluateGesture, createMachine, DEFAULTS, HAND } from './gesture.js';
+import { roomGain } from './exposure.js';
 
 let token = document.querySelector('meta[name="vanish-token"]').content;
 const $ = (id) => document.getElementById(id);
@@ -15,6 +16,7 @@ const params = new URLSearchParams(location.search);
 const SETTINGS_KEY = 'vanish-cam-settings';
 const settings = {
   practice: false,
+  liveBackground: true,
   sound: true,
   strict: true,
   debug: false,
@@ -141,6 +143,10 @@ const MASK_HIGH = 0.65;
 const MASK_WIDTH = 320;
 // Extra margin around the person that is never learned as background, in mask pixels.
 const DILATE = 6;
+// At 720p, hide another ~56px around the body before blending into the live room.
+const LIVE_MARGIN = 14;
+const LIVE_FEATHER = 12;
+const MASK_HOLD_MS = 180;
 
 function allocateMask(w, h) {
   const soft = makeCanvas(w, h);
@@ -153,6 +159,7 @@ function allocateMask(w, h) {
     softImage: soft.ctx.createImageData(w, h),
     wideImage: wide.ctx.createImageData(w, h),
     binary: new Uint8Array(w * h),
+    hideUntil: new Float64Array(w * h),
     pass: new Uint8Array(w * h),
     box: null,
     ready: false,
@@ -162,7 +169,7 @@ function allocateMask(w, h) {
 }
 
 /** Receives the background confidence (1 = background) from the segmenter, one value per frame pixel. */
-function updateMask(background, sourceW, sourceH) {
+function updateMask(background, sourceW, sourceH, now, live) {
   const step = Math.max(1, Math.ceil(sourceW / MASK_WIDTH));
   const w = Math.floor(sourceW / step);
   const h = Math.floor(sourceH / step);
@@ -182,7 +189,9 @@ function updateMask(background, sourceW, sourceH) {
       alpha = alpha < 0 ? 0 : alpha > 1 ? 1 : alpha;
       soft[i * 4 + 3] = alpha * alpha * (3 - 2 * alpha) * 255;
       const on = p > 0.15 ? 1 : 0;
-      binary[i] = on;
+      // Bridge short tracking gaps without leaving a permanent trail.
+      if (on) mask.hideUntil[i] = now + MASK_HOLD_MS;
+      binary[i] = on || (live && mask.hideUntil[i] > now) ? 1 : 0;
       if (on) {
         if (x < minX) minX = x;
         if (x > maxX) maxX = x;
@@ -193,36 +202,28 @@ function updateMask(background, sourceW, sourceH) {
   }
   mask.soft.ctx.putImageData(mask.softImage, 0, 0);
 
-  // Grow the person area: horizontal pass, then vertical pass.
+  // Distance to the nearest person pixel in each row, then each column.
+  // Keep the safety margin fully opaque; feather only OUTSIDE that margin.
+  const margin = live ? LIVE_MARGIN : DILATE;
+  const limit = margin + (live ? LIVE_FEATHER : 1);
   for (let y = 0; y < h; y++) {
     const row = y * w;
+    let distance = limit;
     for (let x = 0; x < w; x++) {
-      let on = 0;
-      const from = Math.max(0, x - DILATE);
-      const to = Math.min(w - 1, x + DILATE);
-      for (let k = from; k <= to; k++) {
-        if (binary[row + k]) {
-          on = 1;
-          break;
-        }
-      }
-      pass[row + x] = on;
+      distance = binary[row + x] ? 0 : Math.min(limit, distance + 1);
+      pass[row + x] = distance;
+    }
+    for (let x = w - 2; x >= 0; x--) {
+      pass[row + x] = Math.min(pass[row + x], pass[row + x + 1] + 1);
     }
   }
   const wide = mask.wideImage.data;
-  for (let y = 0; y < h; y++) {
-    const from = Math.max(0, y - DILATE);
-    const to = Math.min(h - 1, y + DILATE);
-    for (let x = 0; x < w; x++) {
-      let on = 0;
-      for (let k = from; k <= to; k++) {
-        if (pass[k * w + x]) {
-          on = 1;
-          break;
-        }
-      }
-      wide[(y * w + x) * 4 + 3] = on ? 255 : 0;
-    }
+  for (let i = w; i < pass.length; i++) {
+    pass[i] = Math.min(pass[i], pass[i - w] + 1);
+  }
+  for (let i = pass.length - 1; i >= 0; i--) {
+    if (i + w < pass.length) pass[i] = Math.min(pass[i], pass[i + w] + 1);
+    wide[i * 4 + 3] = 255 * (1 - smooth(margin, limit, pass[i]));
   }
   mask.wide.ctx.putImageData(mask.wideImage, 0, 0);
   mask.box =
@@ -236,25 +237,38 @@ function updateMask(background, sourceW, sourceH) {
 
 const LEARN_RATE = 0.3;
 
-/** Adds the visible background of the current frame to the plate. */
-function learnPlate() {
-  if (!mask || !mask.ready) return;
+/** Punch out the person, including a margin for hair and moving fingers. */
+function cutBackground() {
   const s = scratch.ctx;
   s.globalCompositeOperation = 'copy';
   s.drawImage(video, 0, 0, W, H);
   s.globalCompositeOperation = 'destination-out';
   s.drawImage(mask.wide.canvas, 0, 0, W, H);
   s.globalCompositeOperation = 'source-over';
+  return scratch.canvas;
+}
+
+function learnPlate() {
   plate.ctx.globalAlpha = LEARN_RATE;
-  plate.ctx.drawImage(scratch.canvas, 0, 0);
+  plate.ctx.drawImage(cutBackground(), 0, 0);
   plate.ctx.globalAlpha = 1;
 }
 
-function measureCoverage() {
+function drawRoom(ctx) {
+  ctx.drawImage(room.canvas, 0, 0);
+  // If segmentation drops out, keep the clean room rather than flashing the user.
+  if (settings.liveBackground && mask?.ready) ctx.drawImage(cutBackground(), 0, 0);
+}
+
+function sampleRoom(source) {
   const { canvas, ctx } = coverageProbe;
   ctx.clearRect(0, 0, canvas.width, canvas.height);
-  ctx.drawImage(plate.canvas, 0, 0, canvas.width, canvas.height);
-  const data = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+  ctx.drawImage(source, 0, 0, canvas.width, canvas.height);
+  return ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+}
+
+function measureCoverage() {
+  const data = sampleRoom(plate.canvas);
   let seen = 0;
   for (let i = 3; i < data.length; i += 4) if (data[i] > 215) seen++;
   plateCoverage = seen / (data.length / 4);
@@ -266,8 +280,14 @@ function measureCoverage() {
  */
 function buildRoom() {
   if (plateLocked) {
-    // No holes to fill: preserve the original pixels without reconstruction.
+    // Match exposure once per vanish, never modifying the original scan.
+    const gain = mask?.ready
+      ? roomGain(sampleRoom(plate.canvas), sampleRoom(cutBackground()))
+      : 1;
+    room.ctx.save();
+    room.ctx.filter = `brightness(${gain})`;
     room.ctx.drawImage(plate.canvas, 0, 0);
+    room.ctx.restore();
     roomReady = true;
     return;
   }
@@ -441,7 +461,7 @@ function drawVanish(ctx, t) {
   ctx.globalAlpha = 1;
   ctx.globalCompositeOperation = 'source-over';
   ctx.filter = 'none';
-  ctx.drawImage(room.canvas, 0, 0);
+  drawRoom(ctx);
   if (t >= 1) return;
   const f = effectCanvases();
   followBody(f);
@@ -519,7 +539,7 @@ function render(snap) {
       break;
     case 'GONE':
     case 'DONE':
-      ctx.drawImage(room.canvas, 0, 0);
+      drawRoom(ctx);
       break;
     case 'APPEARING':
       drawVanish(ctx, 1 - snap.progress);
@@ -793,16 +813,19 @@ function processFrame() {
     gesture = skip ? lastGesture : track(timestamp, now);
   }
 
-  // The mask is needed to learn the background and to cut the person out during the effect.
-  const maskDue = idle ? frameCount % IDLE_MASK_EVERY === 0 : before !== 'GONE' && before !== 'DONE';
+  // Follow the silhouette on every effect frame, even while the person is hidden.
+  const hidden = before === 'GONE' || before === 'DONE';
+  const maskDue = idle ? !plateLocked && frameCount % IDLE_MASK_EVERY === 0 : !hidden || settings.liveBackground;
   if (maskDue) {
+    if (mask) mask.ready = false;
     tasks.segmenter.segmentForVideo(video, timestamp, (result) => {
       const masks = result.confidenceMasks;
       if (masks && masks.length) {
-        updateMask(masks[0].getAsFloat32Array(), masks[0].width, masks[0].height);
+        updateMask(masks[0].getAsFloat32Array(), masks[0].width, masks[0].height,
+          now, settings.liveBackground && !idle);
       }
     });
-    if (watching && !plateLocked) learnPlate();
+    if (watching && !plateLocked && mask?.ready) learnPlate();
   }
 
   const snap = machine.step(now, gesture.match);
@@ -1102,6 +1125,7 @@ function bindPanel() {
     });
   };
   bindCheck('practice', 'practice');
+  bindCheck('liveBackground', 'liveBackground');
   bindCheck('sound', 'sound');
   bindCheck('loose', 'strict', {
     read: () => !settings.strict,

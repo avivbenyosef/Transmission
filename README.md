@@ -13,6 +13,13 @@ Works with Zoom, Slack huddles and Google Meet (in Chrome or in the Search brows
 
 Without a call running, the app shows "No active call found" and nothing else happens.
 
+Press `V` to preview. The camera stays live around your silhouette; the scan fills
+the area you block. Keep the camera still. The detector masks people, not identities,
+so another person entering the frame can disappear too.
+Each vanish matches the scan's brightness to the visible room before the effect starts.
+If a cast shadow gives away the effect, uncheck **Keep background
+live while gone** to show the full frozen scan instead. No rescan is needed.
+
 Keys in the window: `V` test the effect (never ends a call), `R` come back, `A` arm or disarm,
 `D` show what the tracker sees, `H` pin the settings panel.
 

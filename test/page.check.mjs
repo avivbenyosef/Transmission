@@ -129,24 +129,32 @@ try {
   await waitFor('back to idle', (s) => s.state === 'IDLE', 5000);
   check(true, 'come back returns to idle');
 
-  // Use a solid camera frame for the scan, then restore the portrait before vanishing.
-  await evaluate(`
+  // Scan a green wall, then show the fixture with a changing light beside it.
+  await evaluate(`(async () => {
     window.originalCamera = document.getElementById('cam').srcObject;
     window.wall = document.createElement('canvas');
     wall.width = originalCamera.getVideoTracks()[0].getSettings().width;
     wall.height = originalCamera.getVideoTracks()[0].getSettings().height;
+    window.fixture = await createImageBitmap(document.getElementById('cam'));
+    window.light = null;
     window.paint = setInterval(() => {
       const ctx = wall.getContext('2d');
       ctx.fillStyle = '#229944';
       ctx.fillRect(0, 0, wall.width, wall.height);
+      if (light) {
+        ctx.drawImage(fixture, 0, 0);
+        ctx.fillStyle = light;
+        ctx.fillRect(40, 40, 100, 100);
+      }
     }, 40);
     document.getElementById('cam').srcObject = wall.captureStream(25);
-    document.getElementById('cam').play()`);
+    await document.getElementById('cam').play();
+  })()`);
   await evaluate(`window.dispatchEvent(new KeyboardEvent('keydown', {key:'s'})); window.vanishCam.testVanish(); true`);
   const countdown = await snapshot();
   check(countdown.scanning && countdown.state === 'IDLE', 'scan blocks test effect');
   await waitFor('room locked', s => s.plateLocked && !s.scanning, 8000);
-  await evaluate(`clearInterval(paint); document.getElementById('cam').srcObject = originalCamera; document.getElementById('cam').play()`);
+  await evaluate(`window.light = 'red'`);
   await evaluate(`document.getElementById('scanBtn').click(); document.getElementById('scanBtn').click(); true`);
   const cancelled = await snapshot();
   check(cancelled.plateLocked && !cancelled.scanning, 'cancel preserves locked room');
@@ -154,12 +162,20 @@ try {
 
   // A real run: the gesture path ends in a hang-up request. The server is in dry-run mode.
   await evaluate("window.vanishCam.machine.options.vanishMs = 300; window.vanishCam.machine.trigger(performance.now()); true");
+  const sample = () => evaluate(`[[90,90],[640,360]].map(([x,y]) =>
+    Array.from(document.getElementById('out').getContext('2d').getImageData(x,y,1,1).data))`);
+  await waitFor('gone after real run', s => s.state === 'GONE', 8000);
+  const [red, center] = await sample();
+  await evaluate(`window.light = 'blue'`);
   await waitFor('done after real run', (s) => s.state === 'DONE', 8000);
-  const locked = await evaluate(`[[10,10],[640,360],[1200,700]].every(([x,y]) => {
-    const [r,g,b] = document.getElementById('out').getContext('2d').getImageData(x,y,1,1).data;
-    return Math.abs(r-34)<6 && Math.abs(g-153)<6 && Math.abs(b-68)<6;
-  })`);
-  check(locked, 'gone shows only the scanned wall after the camera changes');
+  const [blue, later] = await sample();
+  check(red[0] > 220 && blue[2] > 220 && blue[0] < 40, 'light changes while gone', JSON.stringify([red, blue]));
+  const green = ([r,g,b]) => Math.abs(r-34)<6 && Math.abs(g-153)<6 && Math.abs(b-68)<6;
+  check([center, later].every(pixel => green(pixel) === expectPerson),
+    'only the person is replaced by the scan', JSON.stringify([center, later]));
+  await evaluate("document.getElementById('liveBackground').click(); true");
+  await sleep(300);
+  check((await sample()).every(green), 'frozen mode restores the full scan without rescanning');
   // The server looks for a call in several apps before it answers, so wait for its message.
   let toastAfterReal = '';
   for (let i = 0; i < 60; i++) {
