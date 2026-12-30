@@ -1,0 +1,122 @@
+:root {
+  color-scheme: dark;
+  --ink: #e8eef2;
+  --dim: #9fb0ba;
+  --panel: rgba(14, 20, 24, 0.86);
+  --line: rgba(255, 255, 255, 0.14);
+  --accent: #7fd4ff;
+}
+
+* { box-sizing: border-box; }
+
+html, body {
+  margin: 0;
+  height: 100%;
+  background: #000;
+  color: var(--ink);
+  font: 13px/1.45 -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif;
+  overflow: hidden;
+}
+
+/* The output fills the window. OBS captures this window, so nothing else may show while the panel is hidden. */
+#out, #debug {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100vh;
+  object-fit: contain;
+}
+#debug { pointer-events: none; }
+
+/* The video element must stay in the layout so the browser keeps decoding frames. */
+#cam {
+  position: fixed;
+  width: 2px;
+  height: 2px;
+  opacity: 0;
+  pointer-events: none;
+}
+
+body:not(.hud-on) { cursor: none; }
+
+#start {
+  position: fixed;
+  inset: 0;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 10px;
+  text-align: center;
+  background: #0b1014;
+}
+#start h1 { margin: 0; font-size: 28px; font-weight: 600; letter-spacing: 0; }
+#start p { margin: 0; color: var(--dim); max-width: 46ch; }
+#startBtn { font-size: 15px; padding: 10px 22px; margin-top: 8px; }
+
+#hud {
+  position: fixed;
+  top: 12px;
+  left: 12px;
+  width: 330px;
+  padding: 12px 14px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  backdrop-filter: blur(10px);
+  transition: opacity 0.25s;
+}
+body:not(.hud-on) #hud { opacity: 0; pointer-events: none; }
+
+.row { display: flex; align-items: center; gap: 8px; margin: 6px 0; }
+.row.status { font-size: 14px; }
+.row.buttons { flex-wrap: wrap; margin: 10px 0; }
+.row.slider { justify-content: space-between; }
+.row.slider input, .row.slider select { width: 150px; }
+.dim { color: var(--dim); }
+.small { font-size: 11px; }
+#fps { margin-left: auto; font-variant-numeric: tabular-nums; }
+#toast:empty { display: none; }
+
+.dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: #5c6b74;
+  flex: none;
+}
+.dot.ready { background: #57d28b; }
+.dot.hold { background: var(--accent); }
+.dot.gone { background: #ffb454; }
+.dot.off { background: #e8646a; }
+
+button {
+  font: inherit;
+  color: var(--ink);
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 6px 10px;
+  cursor: pointer;
+}
+button:hover { background: rgba(255, 255, 255, 0.16); }
+button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+kbd {
+  font: 11px ui-monospace, Menlo, monospace;
+  padding: 1px 5px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  color: var(--dim);
+}
+
+select {
+  font: inherit;
+  color: var(--ink);
+  background: #1a2228;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 4px 6px;
+}
+input[type="checkbox"], input[type="range"] { accent-color: var(--accent); }
+
+[hidden] { display: none !important; }
