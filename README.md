@@ -12,6 +12,10 @@ stays on screen for a beat, and Transmission leaves the call.
 a real call, even without OBS. You need OBS Virtual Camera for other people
 to see you disappear.
 
+## Demo
+
+https://github.com/user-attachments/assets/81c0d150-ef71-4e22-b721-9cb4233501dc
+
 ## Build and run
 
 Requires macOS, Google Chrome, Python 3.9+, Node.js and npm. Run from Terminal
