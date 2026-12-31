@@ -1,69 +1,140 @@
-# Vanish Cam
+<p align="center">
+  <img src="Assets/icon-preview.png" alt="Transmission app icon" width="160">
+</p>
 
-Put two fingers on your forehead and hold. You vanish from the picture, then the call ends.
+<h1 align="center">Transmission</h1>
 
-Works with Zoom, Slack huddles and Google Meet (in Chrome or in the Search browser) on macOS.
+A webcam effect for macOS that lets you teleport out of a video call. Hold two
+fingers to your forehead. You dissolve into vertical streaks of light, the room
+stays on screen for a beat, and Transmission leaves the call.
 
-## Try it now (1 minute, no install)
+**Try it with `V` first.** The preview never hangs up. The gesture can leave
+a real call, even without OBS. You need OBS Virtual Camera for other people
+to see you disappear.
 
-1. Run `./run.sh` from Terminal.
-2. Allow the camera when Chrome asks.
-3. Press S (Scan Room) and step completely out of frame for 5 seconds. Return when the panel says Room locked. S cancels a countdown or starts a fresh scan. Rescan after moving the camera, switching cameras or reloading. The snapshot stays in memory only. Without a scan the app learns the background automatically.
-4. Put your index and middle fingertips on your forehead and hold for about half a second.
+## Build and run
 
-Without a call running, the app shows "No active call found" and nothing else happens.
+Requires macOS, Google Chrome, Python 3.9+, Node.js and npm. Run from Terminal
+in the project directory. On first launch, the script downloads MediaPipe and
+its face, hand and segmentation models. Subsequent launches use the local copies.
 
-Keys in the window: `V` test the effect (never ends a call), `R` come back, `A` arm or disarm,
-`D` show what the tracker sees, `H` pin the settings panel.
+```sh
+./run.sh
+```
 
-## Let it end your calls
+On first launch:
 
-The first real hang-up needs macOS permissions for Terminal (the app that started `run.sh`):
+1. Allow camera access in Chrome. Choose your physical webcam, not OBS Virtual Camera.
+2. Press `S` (**Scan Room**) and step completely out of view for five seconds.
+3. When the panel says **Room locked**, sit back down and press `V` to preview.
+4. Turn on **Practice mode** and hold your index and middle fingertips against
+   your forehead for about half a second. Curl your other fingers.
 
-- Zoom and Slack: System Settings > Privacy & Security > Accessibility > turn on Terminal.
-- Google Meet: macOS asks once to let Terminal control Google Chrome or Search. Click Allow.
-- Google Meet in Search: also turn on Settings > Developer > "Let scripts change a tab's address" in Search.
-  Search has no script command to close a tab, so the app leaves the call by loading a blank page in the Meet tab.
+Keep the camera window open. Covering it with another window is fine, but
+minimizing it freezes the picture. Press `Ctrl+C` in Terminal to stop the server.
 
-Check it safely during a real call: run `python3 calls.py`. It prints the call it would end and changes nothing.
-The settings panel shows the same thing in its "Will end" line.
+### Show the effect to other people
 
-## Let the call see the effect
+Install [OBS Studio](https://obsproject.com/) or use Homebrew:
 
-Call apps read a camera, so the effect must be published as one. OBS Studio does that.
-One-time setup, about 10 minutes:
+```sh
+brew install --cask obs
+```
 
-1. `brew update && brew install --cask obs`
-2. Open OBS. When macOS asks, allow Screen & System Audio Recording, then reopen OBS.
-3. Click Start Virtual Camera. When macOS asks, open System Settings > General >
-   Login Items & Extensions > Camera Extensions, turn on OBS Virtual Camera, then reopen OBS.
-4. In OBS: Settings > Video > set both resolutions to 1280x720.
-5. Run `./run.sh`, then in OBS: Sources > + > macOS Screen Capture > Method "Window Capture" >
-   Window "[Google Chrome] Vanish Cam" > untick "Show cursor".
-6. Right-click the source > Transform > Edit Transform > Positional Alignment "Bottom Left",
-   Position X 0, Y 720. This pushes the window title bar out of the picture.
-7. Click Start Virtual Camera in OBS.
-8. In Zoom, Slack and Meet, pick the camera "OBS Virtual Camera".
+1. Open OBS, grant **Screen & System Audio Recording** when prompted, then
+   quit and reopen OBS.
+2. Click **Start Virtual Camera**. If macOS asks for approval, enable
+   **OBS Virtual Camera** in **System Settings → General → Login Items & Extensions
+   → Camera Extensions**, then reopen OBS.
+3. In **Settings → Video**, set both resolutions to `1280×720`.
+4. Under **Sources → + → macOS Screen Capture**, choose **Window Capture**.
+   Select **[Google Chrome] Vanish Cam** (the current window title) and
+   uncheck **Show Cursor**.
+5. Right-click the source and choose **Transform → Edit Transform**. Set
+   **Positional Alignment** to **Bottom Left** and **Position** to X `0`,
+   Y `720` to crop out the title bar.
+6. Click **Start Virtual Camera** if it isn't running. In your call app,
+   select **OBS Virtual Camera** instead of your webcam.
 
-After that, `./run.sh` starts OBS with its virtual camera on, when OBS is closed.
-When OBS is already open, click Start Virtual Camera yourself.
+If OBS is closed, `./run.sh` starts it with the virtual camera on. If OBS is
+already open, start the virtual camera yourself. After reopening the camera
+window or restarting your Mac, double-click the OBS source and reselect the window.
 
-After you close the Vanish Cam window or restart the Mac, OBS loses the window:
-double-click the source in OBS and pick "[Google Chrome] Vanish Cam" again.
+### Let Transmission leave a call
 
-## Limits
+macOS assigns permissions to the app that launched the server. If you ran
+`./run.sh` from Terminal, grant them to Terminal.
 
-- Do not minimize the Vanish Cam window. A minimized window stops drawing and the call sees a
-  frozen picture. Covering it with other windows is fine. The app sends a notification when this happens.
-- The sound plays on your speakers only.
-- Zoom, as the host: the app chooses "Leave meeting", never "End meeting for all". If Zoom then asks
-  you to pick a new host, the app stops there.
-- Google Meet: the app closes the Meet tab in Chrome, or blanks it in Search. It does the same to a Meet tab that is on the pre-join screen.
-- Zoom and Slack control reads English button names.
-- Slack: the app leaves a huddle only when it sees a Slack window titled "Huddle: ...". That title is not
-  confirmed in a live huddle yet. When it does not match, the app sends nothing, so it can never start a huddle.
+- **Google Meet:** Allow Terminal to control Chrome or Search when prompted.
+  In Search, also enable **Settings → Developer → Let scripts change a tab's address**.
+- **Zoom and Slack:** Enable Terminal in **System Settings → Privacy & Security
+  → Accessibility** and allow access to System Events when prompted.
 
-## Tests
+Run `python3 calls.py` during a call to check detection without leaving.
+Confirm the **Will end** line in the panel before turning off **Practice mode**.
 
-- `npm test`: gesture and state logic.
-- `node test/page.check.mjs`: the whole page in headless Chrome with a fake camera.
+## Behavior and limits
+
+- `V` previews the effect, `R` brings you back, and `A` arms or disarms the
+  gesture. `D` shows tracking and `H` pins the panel. OBS captures both overlays.
+- `S` starts a new scan or cancels the countdown. The scan stays in memory.
+  Rescan after moving the camera, switching cameras or reloading the page.
+  Without a scan, Transmission learns the visible background as you move.
+- Each vanish matches the scan's brightness to the visible room. By default,
+  the camera stays live around your silhouette. If shadows give you away,
+  uncheck **Keep background live while gone** to use the full scan instead.
+- The detector masks people, not identities. Someone walking behind you may
+  disappear too. The sound plays on your speakers, not through the virtual camera.
+- **Meet:** Transmission closes matching tabs in Chrome and loads a blank page
+  in matching Search tabs. This affects **all matching tabs**, including pre-join
+  screens. Close unrelated Meet tabs before using the gesture.
+- **Zoom:** Transmission chooses **Leave meeting**, never **End meeting for all**.
+  If you're the host, you may still need to assign a new host.
+- **Slack:** Transmission looks for a window titled `Huddle: …` before sending
+  the leave shortcut. That title hasn't been verified in a live huddle.
+  Both Slack and Zoom automation depend on English interface labels.
+
+## Structure
+
+```text
+run.sh                       # Start the local server, Chrome window and OBS
+setup.sh                     # Download the runtime and models
+server.py                    # Serve the app and local call controls
+calls.py                     # Detect and leave calls on macOS
+public/
+  index.html                 # Camera window and controls
+  style.css                  # Preview and settings panel
+  app.js                     # Camera, room scan, rendering and sound
+  gesture.js                 # Landmark checks and effect timing
+  exposure.js                # Match the scan to the current room brightness
+test/
+  gesture.test.mjs
+  exposure.test.mjs
+  page.check.mjs
+```
+
+Chrome processes camera frames locally. The Python server listens on
+`127.0.0.1:4747` and handles call detection and hang-up requests.
+
+## Checks
+
+```sh
+npm test
+node test/page.check.mjs /path/to/person.y4m
+```
+
+The unit tests cover gesture detection, effect timing and brightness matching.
+The page check needs the downloaded models and a Y4M clip of a person. It uses
+headless Chrome, a fake camera and a dry-run server. With no argument it looks
+for `test/fixtures/person.y4m`, which isn't included in the repository.
+
+### Hands-on acceptance test
+
+1. Scan the empty room, then press `V`. Check that the lighting stays consistent
+   and no silhouette remains. Press `R` to return.
+2. In **Practice mode**, try the gesture. Confirm that you disappear and the
+   call stays connected.
+3. Select **OBS Virtual Camera** in a call preview. Cover the camera window
+   without minimizing it and check that the picture keeps moving.
+4. In a solo test call, verify **Will end**, turn off **Practice mode** and
+   repeat the gesture. The empty room should appear before you leave.
