@@ -1,4 +1,4 @@
-// Pure gesture and state logic. No DOM, so it runs in the browser and in node tests.
+// Pure gesture detection. No DOM, so it runs in the browser and in node tests.
 
 // MediaPipe hand landmark indices.
 export const HAND = {
@@ -32,12 +32,6 @@ export const DEFAULTS = {
   strict: true,
   // A straight ring or pinky fingertip closer than this to the contact point means an open hand. In eye-span units.
   othersMinGap: 0.6,
-  holdMs: 600,
-  dropoutMs: 180,
-  vanishMs: 420,
-  goneMs: 1100,
-  doneMs: 4000,
-  appearMs: 360,
 };
 
 const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
@@ -139,7 +133,7 @@ export function checkHand(frame, hand, options = {}) {
  */
 export function evaluateGesture(face, hands, aspect, options = {}) {
   const frame = faceFrame(face, aspect);
-  if (!frame) return { match: false, hasFace: false, frame: null, best: null };
+  if (!frame) return { match: false, id: null, hasFace: false, frame: null, best: null };
   let best = null;
   for (const hand of hands || []) {
     if (!hand || hand.length < 21) continue;
@@ -152,112 +146,6 @@ export function evaluateGesture(face, hands, aspect, options = {}) {
       best = result;
     }
   }
-  return { match: !!best && best.match, hasFace: true, frame, best };
-}
-
-/**
- * State machine for the effect.
- *
- * IDLE -> HOLDING -> VANISHING -> GONE -> DONE -> APPEARING -> IDLE
- *
- * Events returned from step(): "vanish" (effect starts), "gone" (person hidden),
- * "hangup" (end the call now), "appear" (return starts), "appeared" (back to idle).
- */
-export function createMachine(options = {}) {
-  const opts = { ...DEFAULTS, ...options };
-  let state = 'IDLE';
-  let since = 0;
-  let lastMatch = -Infinity;
-  let armed = true;
-  // After a return, the gesture must be released before it can fire again.
-  let needRelease = false;
-  let pending = [];
-
-  const enter = (next, now) => {
-    state = next;
-    since = now;
-  };
-
-  function snapshot(now, events) {
-    const elapsed = Math.max(0, now - since);
-    const duration = {
-      HOLDING: opts.holdMs,
-      VANISHING: opts.vanishMs,
-      GONE: opts.goneMs,
-      DONE: opts.doneMs,
-      APPEARING: opts.appearMs,
-    }[state];
-    const progress = duration ? Math.min(1, elapsed / duration) : 0;
-    return { state, elapsed, progress, events, armed };
-  }
-
-  return {
-    options: opts,
-    get state() {
-      return state;
-    },
-    get armed() {
-      return armed;
-    },
-    setArmed(value) {
-      armed = !!value;
-      if (!armed && state === 'HOLDING') state = 'IDLE';
-    },
-    /** Starts the effect without the gesture. Returns false when it is already running. */
-    trigger(now) {
-      if (state !== 'IDLE' && state !== 'HOLDING') return false;
-      enter('VANISHING', now);
-      pending.push('vanish');
-      return true;
-    },
-    /** Brings the person back. Returns false when there is nothing to undo. */
-    reset(now) {
-      if (state !== 'VANISHING' && state !== 'GONE' && state !== 'DONE') return false;
-      enter('APPEARING', now);
-      pending.push('appear');
-      return true;
-    },
-    step(now, match) {
-      const events = pending;
-      pending = [];
-      if (state === 'IDLE') {
-        if (!match) needRelease = false;
-        if (armed && match && !needRelease) {
-          enter('HOLDING', now);
-          lastMatch = now;
-        }
-      } else if (state === 'HOLDING') {
-        if (match) lastMatch = now;
-        if (now - lastMatch > opts.dropoutMs) {
-          enter('IDLE', now);
-        } else if (match && now - since >= opts.holdMs) {
-          // Only a frame that still shows the gesture can complete the hold.
-          enter('VANISHING', now);
-          events.push('vanish');
-        }
-      } else if (state === 'VANISHING') {
-        if (now - since >= opts.vanishMs) {
-          enter('GONE', now);
-          events.push('gone');
-        }
-      } else if (state === 'GONE') {
-        if (now - since >= opts.goneMs) {
-          enter('DONE', now);
-          events.push('hangup');
-        }
-      } else if (state === 'DONE') {
-        if (now - since >= opts.doneMs) {
-          enter('APPEARING', now);
-          events.push('appear');
-        }
-      } else if (state === 'APPEARING') {
-        if (now - since >= opts.appearMs) {
-          enter('IDLE', now);
-          needRelease = true;
-          events.push('appeared');
-        }
-      }
-      return snapshot(now, events);
-    },
-  };
+  const match = !!best && best.match;
+  return { match, id: match ? 'foreheadTouch' : null, hasFace: true, frame, best };
 }
