@@ -62,13 +62,18 @@ export function createMachine({ exits, ...options }) {
     get effect() {
       return exits[selectedId];
     },
+    cancelHold() {
+      if (state === 'HOLDING') enter('IDLE');
+    },
     setArmed(value) {
       armed = !!value;
       if (!armed && state === 'HOLDING') enter('IDLE');
     },
-    /** Starts a preview without waiting for a hold. An existing hold keeps its effect. */
-    trigger(now) {
+    /** A named preview overrides a partial hold, never an exit already in progress. */
+    trigger(now, id = selectedId) {
       if (state !== 'IDLE' && state !== 'HOLDING') return false;
+      if (!Object.hasOwn(exits, id)) return false;
+      selectedId = id;
       enter('VANISHING', now);
       pending.push('vanish');
       return true;
