@@ -51,3 +51,116 @@ test('a missing frame outside the dropout window restarts the hold', () => {
   assert.deepEqual(recovered.events, []);
   assert.deepEqual(machine.step(217, 'foreheadTouch').events, ['vanish']);
 });
+
+test('switching gesture IDs starts a fresh hold and locks its effect through return', () => {
+  const machine = setup();
+  machine.step(0, 'foreheadTouch');
+  assert.equal(machine.effect, teleport);
+  const switched = machine.step(100, 'palm');
+  assert.equal(switched.state, 'HOLDING');
+  assert.equal(switched.elapsed, 0);
+  assert.deepEqual(switched.events, []);
+  assert.equal(machine.effect, fade);
+
+  assert.deepEqual(machine.step(200, 'palm').events, ['vanish']);
+  assert.equal(machine.duration('VANISHING'), 80);
+  assert.equal(machine.step(240, 'foreheadTouch').progress, 0.5);
+  assert.deepEqual(machine.step(280, 'foreheadTouch').events, ['gone']);
+  assert.deepEqual(machine.step(330, null).events, ['hangup']);
+  assert.equal(machine.effect, fade);
+  assert.deepEqual(machine.step(420, 'foreheadTouch').events, ['appear']);
+  assert.equal(machine.duration('APPEARING'), 60);
+  assert.equal(machine.step(450, null).progress, 0.5);
+  assert.equal(machine.effect, fade);
+  assert.deepEqual(machine.step(480, null).events, ['appeared']);
+
+  // The effect states don't observe real tracking input, so the nulls above
+  // can't count as a release. Switching IDs must not bypass that guard either.
+  assert.equal(machine.step(500, 'foreheadTouch').state, 'IDLE');
+  assert.equal(machine.step(510, 'palm').state, 'IDLE');
+  machine.step(520, null);
+  assert.equal(machine.step(530, 'foreheadTouch').state, 'HOLDING');
+  assert.equal(machine.effect, teleport);
+  assert.deepEqual(machine.step(630, 'foreheadTouch').events, ['vanish']);
+});
+
+test('unknown gesture IDs do not start a hold when exits are configured', () => {
+  const machine = setup();
+  assert.equal(machine.step(0, 'unknown').state, 'IDLE');
+  assert.equal(machine.step(100, 'toString').state, 'IDLE');
+});
+
+test('disarming cancels a hold; manual preview still works and uses the first exit', () => {
+  const machine = setup();
+  machine.step(0, 'palm');
+  machine.setArmed(false);
+  assert.equal(machine.state, 'IDLE');
+  assert.equal(machine.step(100, 'palm').state, 'IDLE');
+  assert.equal(machine.trigger(110), true);
+  assert.equal(machine.effect, teleport);
+  assert.equal(machine.trigger(111), false);
+  assert.deepEqual(machine.step(120, null).events, ['vanish']);
+  assert.equal(machine.state, 'VANISHING');
+});
+
+test('manual trigger during a hold keeps the already selected effect', () => {
+  const machine = setup();
+  machine.step(0, 'palm');
+  assert.equal(machine.trigger(20), true);
+  assert.equal(machine.effect, fade);
+  assert.deepEqual(machine.step(21, 'foreheadTouch').events, ['vanish']);
+  assert.equal(machine.duration('VANISHING'), fade.vanishMs);
+});
+
+test('options can override effect timings live', () => {
+  const machine = setup();
+  assert.equal(machine.step(0, 'foreheadTouch').state, 'HOLDING');
+  assert.equal(machine.effect, teleport);
+  assert.equal(machine.step(50, 'foreheadTouch').progress, 0.5);
+  machine.options.holdMs = 50;
+  assert.deepEqual(machine.step(50, 'foreheadTouch').events, ['vanish']);
+  machine.options.vanishMs = 120;
+  assert.equal(machine.duration('VANISHING'), 120);
+  assert.equal(machine.step(110, null).progress, 0.5);
+  assert.deepEqual(machine.step(170, null).events, ['gone']);
+  assert.equal(machine.reset(180), true);
+  machine.options.appearMs = 0;
+  assert.equal(machine.duration('APPEARING'), 0);
+  assert.deepEqual(machine.step(180, null).events, ['appear', 'appeared']);
+  delete machine.options.appearMs;
+  assert.equal(machine.duration('APPEARING'), teleport.appearMs);
+});
+
+test('reset before hangup cancels the remaining sequence from VANISHING or GONE', () => {
+  for (const phase of ['VANISHING', 'GONE']) {
+    const machine = setup();
+    assert.equal(machine.reset(0), false);
+    machine.step(0, 'palm');
+    assert.equal(machine.reset(1), false);
+    assert.deepEqual(machine.step(100, 'palm').events, ['vanish']);
+    if (phase === 'GONE') assert.deepEqual(machine.step(180, null).events, ['gone']);
+    assert.equal(machine.state, phase);
+
+    assert.equal(machine.reset(181), true);
+    assert.equal(machine.reset(182), false);
+    assert.equal(machine.effect, fade);
+    assert.deepEqual(machine.step(182, 'foreheadTouch').events, ['appear']);
+    assert.deepEqual(machine.step(240, null).events, []);
+    assert.deepEqual(machine.step(241, null).events, ['appeared']);
+    assert.deepEqual(machine.step(1000, null).events, []);
+    assert.equal(machine.state, 'IDLE');
+  }
+});
+
+test('reset from DONE returns without another hangup, even when steps are sparse', () => {
+  const machine = createMachine({ exits, vanishMs: 100, goneMs: 100, appearMs: 100 });
+  assert.equal(machine.options.doneMs, SEQUENCE_DEFAULTS.doneMs);
+  assert.equal(machine.trigger(0), true);
+  assert.deepEqual(machine.step(1000, null).events, ['vanish', 'gone']);
+  assert.deepEqual(machine.step(2000, null).events, ['hangup']);
+  assert.deepEqual(machine.step(3000, null).events, []);
+  assert.equal(machine.reset(3001), true);
+  assert.deepEqual(machine.step(4000, null).events, ['appear', 'appeared']);
+  assert.deepEqual(machine.step(5000, null).events, []);
+  assert.equal(machine.state, 'IDLE');
+});
