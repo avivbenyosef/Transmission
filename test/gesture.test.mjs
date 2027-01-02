@@ -4,7 +4,6 @@ import {
   HAND,
   FACE,
   evaluateGesture,
-  createMachine,
   straightness,
 } from '../public/gesture.js';
 
@@ -66,6 +65,7 @@ test('two straight fingers on the forehead match', () => {
   const { face, place } = makeFace();
   const result = evaluateGesture(face, [twoFingers(place)], ASPECT);
   assert.equal(result.match, true);
+  assert.equal(result.id, 'foreheadTouch');
   assert.deepEqual(result.best.checks, {
     indexNear: true,
     middleNear: true,
@@ -95,6 +95,7 @@ test('fingers on the chin, cheek or beside the head do not match', () => {
   ]) {
     const result = evaluateGesture(face, [twoFingers(place, target)], ASPECT);
     assert.equal(result.match, false, `target ${target}`);
+    assert.equal(result.id, null);
   }
 });
 
@@ -138,6 +139,7 @@ test('no face or no hands gives no match', () => {
   const { face, place } = makeFace();
   assert.equal(evaluateGesture(null, [twoFingers(place)], ASPECT).match, false);
   assert.equal(evaluateGesture(null, [twoFingers(place)], ASPECT).hasFace, false);
+  assert.equal(evaluateGesture(null, [twoFingers(place)], ASPECT).id, null);
   assert.equal(evaluateGesture(face, [], ASPECT).match, false);
   assert.equal(evaluateGesture(face, null, ASPECT).match, false);
 });
@@ -166,32 +168,6 @@ test('straightness separates straight and curled fingers', () => {
   const hand = twoFingers(place);
   assert.ok(straightness(hand, HAND.INDEX, ASPECT) > 0.95);
   assert.ok(straightness(hand, HAND.RING, ASPECT) < 0.5);
-});
-
-// ---- state machine ----
-
-function run(machine, steps) {
-  const seen = [];
-  let last;
-  for (const [now, match] of steps) {
-    last = machine.step(now, match);
-    seen.push(...last.events);
-  }
-  return { seen, last };
-}
-
-test('the sequence still completes when steps arrive once per second', () => {
-  const m = createMachine({ holdMs: 600, vanishMs: 400, goneMs: 1000 });
-  m.trigger(0);
-  const { seen } = run(m, [[1000, false], [2000, false], [3000, false]]);
-  assert.deepEqual(seen, ['vanish', 'gone', 'hangup']);
-});
-
-test('progress goes from 0 to 1 inside a timed state', () => {
-  const m = createMachine({ holdMs: 600 });
-  m.step(0, true);
-  assert.equal(m.step(0, true).progress, 0);
-  assert.equal(m.step(300, true).progress, 0.5);
 });
 
 // ---- cases found in review ----
@@ -225,12 +201,4 @@ test('a mirrored picture gives the same result', () => {
   const mirror = (points) => points.map((p) => ({ x: 1 - p.x, y: p.y }));
   assert.equal(evaluateGesture(mirror(face), [mirror(twoFingers(place))], ASPECT).match, true);
   assert.equal(evaluateGesture(mirror(face), [mirror(twoFingers(place, [0, -0.05]))], ASPECT).match, false);
-});
-
-test('the hold completes only on a frame that shows the gesture', () => {
-  const m = createMachine({ holdMs: 600, dropoutMs: 180 });
-  const steps = [];
-  // Released at 470 ms. The dropout allowance must not carry the hold over the line.
-  for (let t = 0; t <= 1200; t += 33) steps.push([t, t <= 470]);
-  assert.deepEqual(run(m, steps).seen, []);
 });

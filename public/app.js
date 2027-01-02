@@ -4,7 +4,8 @@ import {
   HandLandmarker,
   ImageSegmenter,
 } from './vendor/tasks-vision/vision_bundle.mjs';
-import { evaluateGesture, createMachine, DEFAULTS, HAND } from './gesture.js';
+import { evaluateGesture, DEFAULTS, HAND } from './gesture.js';
+import { createMachine, SEQUENCE_DEFAULTS } from './sequence.js';
 import { roomGain } from './exposure.js';
 
 let token = document.querySelector('meta[name="vanish-token"]').content;
@@ -21,7 +22,7 @@ const settings = {
   strict: true,
   debug: false,
   armed: true,
-  holdMs: DEFAULTS.holdMs,
+  holdMs: SEQUENCE_DEFAULTS.holdMs,
   tolerance: DEFAULTS.tolerance,
   deviceId: '',
   ...readSettings(),
@@ -47,7 +48,7 @@ const outCtx = out.getContext('2d', { alpha: false });
 const debugCanvas = $('debug');
 const debugCtx = debugCanvas.getContext('2d');
 
-const machine = createMachine({ holdMs: settings.holdMs });
+const machine = createMachine({ exits: { foreheadTouch: { vanishMs: 420, appearMs: 360 } }, holdMs: settings.holdMs });
 machine.setArmed(settings.armed);
 
 let W = 0;
@@ -618,7 +619,7 @@ function ensureAudio() {
 function playZip(reverse = false) {
   if (!settings.sound || !audio || audio.state !== 'running') return;
   const now = audio.currentTime;
-  const effectMs = reverse ? machine.options.appearMs : machine.options.vanishMs;
+  const effectMs = machine.duration(reverse ? 'APPEARING' : 'VANISHING');
   const length = Math.min(0.6, Math.max(0.25, effectMs / 1000));
   const end = now + length;
   // Swells and fades without a hard start. The loudest moment is when the lines are brightest.
@@ -768,7 +769,7 @@ function track(timestamp, now) {
   return gesture;
 }
 
-const NO_GESTURE = { match: false, hasFace: true, frame: null, best: null, hands: [] };
+const NO_GESTURE = { match: false, id: null, hasFace: true, frame: null, best: null, hands: [] };
 
 // While idle the models run on a fraction of the frames. This halves the load during a long call.
 const IDLE_TRACK_EVERY = 2;
@@ -828,7 +829,7 @@ function processFrame() {
     if (watching && !plateLocked && mask?.ready) learnPlate();
   }
 
-  const snap = machine.step(now, gesture.match);
+  const snap = machine.step(now, gesture.id);
   handleEvents(snap.events);
   render(snap);
   if (settings.debug) drawDebug(gesture, snap);
@@ -865,7 +866,7 @@ setInterval(() => {
   if (now - lastFrameAt < 400) return;
   // Nothing can be pending while idle, and a blind step would clear the release guard.
   if (machine.state === 'IDLE') return;
-  const snap = machine.step(now, false);
+  const snap = machine.step(now, null);
   handleEvents(snap.events);
   lastSnap = snap;
 }, 200);
