@@ -6,6 +6,8 @@ import {
 } from './vendor/tasks-vision/vision_bundle.mjs';
 import { evaluateGesture, DEFAULTS, HAND } from './gesture.js';
 import { createMachine, SEQUENCE_DEFAULTS } from './sequence.js';
+import { teleport } from './effects/teleport.js';
+import { makeCanvas, smooth, mix, clamp01 } from './drawing.js';
 import { roomGain } from './exposure.js';
 
 let token = document.querySelector('meta[name="vanish-token"]').content;
@@ -73,13 +75,6 @@ let lastSpanPx = 80;
 let skipHangup = false;
 
 // ---------- canvases ----------
-
-const makeCanvas = (w, h, opts) => {
-  const canvas = document.createElement('canvas');
-  canvas.width = w;
-  canvas.height = h;
-  return { canvas, ctx: canvas.getContext('2d', opts) };
-};
 
 let plate; // background seen so far. Transparent where the person always stood.
 let room; // plate with the holes filled. Frozen when the effect starts.
@@ -339,13 +334,6 @@ const LINE_MIN = 0.16; // thinnest half-width of a line, as a part of half the d
 const LINE_LIGHT = 0.65;
 const LINE_TINT = [190, 232, 255];
 
-const clamp01 = (x) => (x < 0 ? 0 : x > 1 ? 1 : x);
-const smooth = (from, to, x) => {
-  const k = clamp01((x - from) / (to - from));
-  return k * k * (3 - 2 * k);
-};
-const mix = (a, b, k) => a + (b - a) * k;
-
 let fx = null; // canvases of the effect, made on first use and again when the frame size changes
 
 function effectCanvases() {
@@ -497,33 +485,8 @@ function drawVanish(ctx, t) {
   }
 }
 
-/**
- * Glow at the fingertips while the gesture is held. It tells you, and the call, that it is charging.
- * A soft point of light grows into a vertical line, which leads into the lines of the vanish.
- */
-function drawCharge(ctx, progress) {
-  if (!lastContact) return;
-  const p = clamp01(progress);
-  const glow = (dx, rx, ry, alpha) => {
-    ctx.save();
-    ctx.translate(lastContact.x * W + dx, lastContact.y * H);
-    ctx.scale(rx, ry);
-    const gradient = ctx.createRadialGradient(0, 0, 0, 0, 0, 1);
-    gradient.addColorStop(0, `rgba(225, 245, 255, ${alpha})`);
-    gradient.addColorStop(0.35, `rgba(150, 218, 255, ${alpha * 0.42})`);
-    gradient.addColorStop(1, 'rgba(127, 212, 255, 0)');
-    ctx.fillStyle = gradient;
-    ctx.fillRect(-1, -1, 2, 2);
-    ctx.restore();
-  };
-  const grow = p * p * (3 - 2 * p);
-  ctx.globalCompositeOperation = 'lighter';
-  glow(0, lastSpanPx * mix(0.3, 0.75, grow), lastSpanPx * mix(0.3, 0.95, grow), mix(0.2, 0.6, grow));
-  glow(0, lastSpanPx * 0.07, lastSpanPx * mix(0.2, 2.6, grow), 0.9 * grow);
-  for (const side of [-1, 1]) {
-    glow(side * lastSpanPx * 0.2, lastSpanPx * 0.045, lastSpanPx * mix(0.1, 1.5, grow), 0.6 * grow);
-  }
-  ctx.globalCompositeOperation = 'source-over';
+function effectFrame() {
+  return { width: W, height: H, video, mask, contact: lastContact, spanPx: lastSpanPx, drawRoom, cutPerson };
 }
 
 function render(snap) {
@@ -533,7 +496,7 @@ function render(snap) {
   switch (snap.state) {
     case 'HOLDING':
       ctx.drawImage(video, 0, 0, W, H);
-      drawCharge(ctx, snap.progress);
+      teleport.drawCharge(ctx, effectFrame(), snap.progress);
       break;
     case 'VANISHING':
       drawVanish(ctx, snap.progress);
@@ -615,51 +578,9 @@ function ensureAudio() {
   }
 }
 
-/** A soft rush of air with a quiet gliding tone, as long as the effect. It rises for the vanish and falls for the return. */
-function playZip(reverse = false) {
+function playEffectSound(reverse) {
   if (!settings.sound || !audio || audio.state !== 'running') return;
-  const now = audio.currentTime;
-  const effectMs = machine.duration(reverse ? 'APPEARING' : 'VANISHING');
-  const length = Math.min(0.6, Math.max(0.25, effectMs / 1000));
-  const end = now + length;
-  // Swells and fades without a hard start. The loudest moment is when the lines are brightest.
-  const peak = reverse ? 0.6 : 0.4;
-  const swell = (level) =>
-    Float32Array.from({ length: 64 }, (_, i) => {
-      const x = i / 63;
-      const k = x < peak ? x / peak : (1 - x) / (1 - peak);
-      return level * k * k * (3 - 2 * k);
-    });
-  const voice = (source, level, ...chain) => {
-    const gain = audio.createGain();
-    gain.gain.value = 0;
-    gain.gain.setValueCurveAtTime(swell(level), now, length);
-    [...chain, gain, audio.destination].reduce((from, to) => from.connect(to), source);
-    source.start(now);
-    source.stop(end);
-  };
-  const glide = (param, low, high) => {
-    param.setValueAtTime(reverse ? high : low, now);
-    param.exponentialRampToValueAtTime(reverse ? low : high, end);
-  };
-
-  const buffer = audio.createBuffer(1, Math.ceil(audio.sampleRate * length), audio.sampleRate);
-  const samples = buffer.getChannelData(0);
-  for (let i = 0; i < samples.length; i++) samples[i] = Math.random() * 2 - 1;
-  const air = audio.createBufferSource();
-  air.buffer = buffer;
-  const band = audio.createBiquadFilter();
-  band.type = 'bandpass';
-  band.Q.value = 0.9;
-  glide(band.frequency, 500, 4200);
-  voice(air, 0.3, band);
-
-  // Two sines a fifth apart.
-  for (const [ratio, level] of [[1, 0.07], [1.5, 0.035]]) {
-    const tone = audio.createOscillator();
-    glide(tone.frequency, 330 * ratio, 1320 * ratio);
-    voice(tone, level);
-  }
+  teleport.playSound(audio, reverse, machine.duration(reverse ? 'APPEARING' : 'VANISHING'));
 }
 
 // ---------- server calls ----------
@@ -728,10 +649,10 @@ function handleEvents(events) {
   for (const event of events) {
     if (event === 'vanish') {
       buildRoom();
-      playZip(false);
+      playEffectSound(false);
     } else if (event === 'appear') {
       if (!roomReady) buildRoom();
-      playZip(true);
+      playEffectSound(true);
     } else if (event === 'hangup') {
       if (skipHangup) {
         toast('Test run: the call was not ended');
