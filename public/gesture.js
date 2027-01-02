@@ -35,6 +35,9 @@ export const DEFAULTS = {
 };
 
 const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+const isPoint = (p) => p != null && Number.isFinite(p.x) && Number.isFinite(p.y);
+const isInImage = (p) => isPoint(p) && p.x >= 0 && p.x <= 1 && p.y >= 0 && p.y <= 1;
+const fingers = [HAND.INDEX, HAND.MIDDLE, HAND.RING, HAND.PINKY];
 
 // Landmarks are normalized to the image, so x and y use different scales.
 // Multiply x by the aspect ratio to get a space where distances are true.
@@ -46,6 +49,7 @@ const toSquare = (p, aspect) => ({ x: p.x * aspect, y: p.y });
  */
 export function faceFrame(face, aspect) {
   if (!face || face.length <= FACE.EYE_B) return null;
+  if (![FACE.EYE_A, FACE.EYE_B, FACE.FOREHEAD_MID, FACE.BROW_MID].every((i) => isPoint(face[i]))) return null;
   const eyeA = toSquare(face[FACE.EYE_A], aspect);
   const eyeB = toSquare(face[FACE.EYE_B], aspect);
   const span = dist(eyeA, eyeB);
@@ -126,10 +130,132 @@ export function checkHand(frame, hand, options = {}) {
   return { match, checks, contact, passed };
 }
 
+// MediaPipe PoseLandmarker indices, anatomical left then right (not screen order).
+const POSE_ARMS = [[11, 13, 15], [12, 14, 16]];
+const JOINT_CONFIDENCE = 0.65;
+const CROP_CONFIDENCE = 0.75;
+const UPRIGHT = Math.cos(35 * Math.PI / 180);
+const CROP_UPRIGHT = Math.cos(30 * Math.PI / 180);
+const STRAIGHT = Math.cos(25 * Math.PI / 180);
+
+function visibleJoint(p, min = JOINT_CONFIDENCE) {
+  return isInImage(p) && Number.isFinite(p.visibility) && p.visibility >= min &&
+    (p.presence === undefined || (Number.isFinite(p.presence) && p.presence >= min));
+}
+
+function armSegment(from, to, aspect) {
+  // Use the angle drawn in the overlay. Estimated depth can swing as the
+  // wrist leaves the frame even when the visible arm stays straight.
+  const x = (to.x - from.x) * aspect;
+  const rise = from.y - to.y;
+  return { x, rise, length: Math.hypot(x, rise) };
+}
+
+function checkArm(shoulder, elbow, wrist, rawWrist, aspect, minRise) {
+  if (!shoulder || !elbow) return 'Show shoulder and elbow';
+  if (!Number.isFinite(aspect) || aspect <= 0) return 'Check camera framing';
+
+  const upper = armSegment(shoulder, elbow, aspect);
+  if (upper.rise < minRise) return 'Raise arm higher';
+  if (upper.rise / upper.length < UPRIGHT) return 'Move elbow above shoulder';
+
+  if (wrist) {
+    const lower = armSegment(elbow, wrist, aspect);
+    if (lower.rise < upper.rise * 0.45 || lower.rise / lower.length < UPRIGHT) return 'Straighten elbow';
+    const dot = upper.x * lower.x + upper.rise * lower.rise;
+    return dot / (upper.length * lower.length) >= STRAIGHT ? null : 'Straighten elbow';
+  }
+
+  // Don't substitute upper-arm evidence for a wrist that ought to be visible.
+  // For a missing or top-clipped wrist, extend the upper-arm line by 80%.
+  const couldBeClipped = rawWrist == null ||
+    (isPoint(rawWrist) && rawWrist.y <= 0 && rawWrist.x >= 0 && rawWrist.x <= 1);
+  const topX = elbow.x + (elbow.x - shoulder.x) * elbow.y / upper.rise;
+  const cropped = couldBeClipped &&
+    visibleJoint(shoulder, CROP_CONFIDENCE) && visibleJoint(elbow, CROP_CONFIDENCE) &&
+    upper.rise / upper.length >= CROP_UPRIGHT && elbow.y <= upper.rise * 0.8 &&
+    topX >= 0 && topX <= 1;
+  return cropped ? null : 'Show wrist';
+}
+
+/** Evaluates a single PoseLandmarker normalized landmark array, without hands or a face. */
+export function evaluateRaisedArms(pose, aspect) {
+  const [left, right] = POSE_ARMS.map(([i]) => pose?.[i]);
+  const shoulderSpan = visibleJoint(left) && visibleJoint(right) && Number.isFinite(aspect) && aspect > 0
+    ? dist(toSquare(left, aspect), toSquare(right, aspect))
+    : 0;
+  const minRise = Math.max(0.04, shoulderSpan * 0.35);
+  const arms = POSE_ARMS.map(indices => {
+    const rawWrist = pose?.[indices[2]];
+    const [shoulder, elbow, wrist] = indices.map(i => visibleJoint(pose?.[i]) ? pose[i] : null);
+    const hint = checkArm(shoulder, elbow, wrist, rawWrist, aspect, minRise);
+    return { shoulder, elbow, wrist, ready: hint === null, hint };
+  });
+  const match = arms.every(arm => arm.ready);
+  return { id: match ? 'handsRaised' : null, match, arms };
+}
+
+const REACH_WINDOW_MS = 250;
+const OVERHEAD_GRACE_MS = 750;
+
+// Only carry a reach across the top edge. Keep the shoulders as visible
+// anchors; neither a missing pose nor a low-confidence in-frame arm counts.
+function aboveFrame(point) {
+  return point == null || (isPoint(point) && point.y <= 0 && point.x >= 0 && point.x <= 1);
+}
+
+export function createReachTracker() {
+  const history = [[], []];
+  function reset() {
+    for (const samples of history) samples.length = 0;
+  }
+
+  function update(pose, aspect, now) {
+    const result = evaluateRaisedArms(pose, aspect);
+    for (const [i, arm] of result.arms.entries()) {
+      const samples = history[i];
+      const { shoulder, elbow } = arm;
+      const [, elbowIndex, wristIndex] = POSE_ARMS[i];
+      const last = samples.at(-1);
+      if (!visibleJoint(shoulder, CROP_CONFIDENCE) ||
+          (last && dist(toSquare(shoulder, aspect), toSquare(last.shoulder, aspect)) > 0.12)) {
+        samples.length = 0;
+        continue;
+      }
+
+      if (visibleJoint(elbow, CROP_CONFIDENCE)) {
+        while (samples.length && now - samples[0].time > REACH_WINDOW_MS) samples.shift();
+        const rise = shoulder.y - elbow.y;
+        const rising = samples.some(s => s.y - elbow.y >= 0.035 && rise - s.rise >= 0.025);
+        const reached = arm.ready && elbow.y <= 0.1 && rising;
+        samples.push({ time: now, y: elbow.y, rise, shoulder, reached });
+        continue;
+      }
+
+      const topExit = aboveFrame(pose[elbowIndex]) && aboveFrame(pose[wristIndex]);
+      // Require a prompt crossing. Only the original visible sample starts
+      // the grace clock; inferred frames never extend it.
+      if (topExit && last?.reached && now - last.time <= OVERHEAD_GRACE_MS &&
+          now - (last.confirmedAt ?? last.time) <= REACH_WINDOW_MS) {
+        last.confirmedAt = now;
+        arm.ready = true;
+        arm.hint = 'Reached overhead';
+      } else {
+        samples.length = 0;
+      }
+    }
+    result.match = result.arms.every(arm => arm.ready);
+    result.id = result.match ? 'handsRaised' : null;
+    return result;
+  }
+
+  return { update, reset };
+}
+
 /**
- * Evaluates a frame of landmarks.
+ * Evaluates the forehead touch only.
  * `face` is one face (array of landmarks) or null. `hands` is an array of hands.
- * Returns the best hand so a debug view can show which checks fail.
+ * `best` is the forehead candidate for debugging.
  */
 export function evaluateGesture(face, hands, aspect, options = {}) {
   const frame = faceFrame(face, aspect);
@@ -137,6 +263,7 @@ export function evaluateGesture(face, hands, aspect, options = {}) {
   let best = null;
   for (const hand of hands || []) {
     if (!hand || hand.length < 21) continue;
+    if (!fingers.every((finger) => finger.every((i) => isPoint(hand[i])))) continue;
     const result = checkHand(frame, hand, options);
     if (
       !best ||

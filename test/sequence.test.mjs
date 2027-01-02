@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createMachine, SEQUENCE_DEFAULTS } from '../public/sequence.js';
 import { teleport as teleportEffect } from '../public/effects/teleport.js';
+import { abduction } from '../public/effects/abduction.js';
 
 const teleport = { vanishMs: 40, appearMs: 30 };
 const fade = { vanishMs: 80, appearMs: 60 };
@@ -99,6 +100,18 @@ test('switching gesture IDs starts a fresh hold and locks its effect through ret
   assert.deepEqual(machine.step(630, 'foreheadTouch').events, ['vanish']);
 });
 
+test('changing the active exit clears a hold but never interrupts a running exit', () => {
+  const machine = setup();
+  machine.step(0, 'palm');
+  machine.cancelHold();
+  assert.equal(machine.state, 'IDLE');
+  assert.equal(machine.step(100, 'palm').progress, 0);
+  assert.deepEqual(machine.step(200, 'palm').events, ['vanish']);
+  machine.cancelHold();
+  assert.equal(machine.state, 'VANISHING');
+  assert.equal(machine.effect, fade);
+});
+
 test('unknown gesture IDs do not start a hold when exits are configured', () => {
   const machine = setup();
   assert.equal(machine.step(0, 'unknown').state, 'IDLE');
@@ -116,6 +129,24 @@ test('disarming cancels a hold; manual preview still works and uses the first ex
   assert.equal(machine.trigger(111), false);
   assert.deepEqual(machine.step(120, null).events, ['vanish']);
   assert.equal(machine.state, 'VANISHING');
+});
+
+test('a named preview chooses the requested exit and cannot replace an active one', () => {
+  const machine = createMachine({ exits: { foreheadTouch: teleportEffect, handsRaised: abduction } });
+  machine.step(0, 'foreheadTouch');
+  assert.equal(machine.trigger(10, 'unknown'), false);
+  assert.equal(machine.trigger(20, 'handsRaised'), true);
+  assert.equal(machine.trigger(25, 'foreheadTouch'), false);
+  assert.equal(machine.effect, abduction);
+  assert.deepEqual(machine.step(30, null).events, ['vanish']);
+  assert.equal(machine.step(20 + abduction.vanishMs / 2, null).progress, 0.5);
+  assert.deepEqual(machine.step(20 + abduction.vanishMs, null).events, ['gone']);
+  const back = 30 + abduction.vanishMs;
+  assert.equal(machine.reset(back), true);
+  assert.equal(machine.effect, abduction);
+  assert.deepEqual(machine.step(back, null).events, ['appear']);
+  assert.deepEqual(machine.step(back + abduction.appearMs, null).events, ['appeared']);
+  assert.equal(machine.effect, teleportEffect);
 });
 
 test('manual trigger during a hold keeps the already selected effect', () => {

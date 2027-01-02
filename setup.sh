@@ -14,8 +14,13 @@ if [ ! -f "$V/tasks-vision/vision_bundle.mjs" ]; then
   rm -rf "$tmp"
 fi
 base=https://storage.googleapis.com/mediapipe-models
-fetch() { [ -s "$V/models/$1" ] || curl -fsSL -o "$V/models/$1" "$2"; }
+fetch() {
+  [ -s "$V/models/$1" ] && return 0
+  curl -fsSL -o "$V/models/$1.part" "$2"
+  mv "$V/models/$1.part" "$V/models/$1"
+}
 fetch face_landmarker.task "$base/face_landmarker/face_landmarker/float16/1/face_landmarker.task"
 fetch hand_landmarker.task "$base/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task"
+fetch pose_landmarker_lite.task "$base/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task"
 fetch selfie_multiclass_256x256.tflite "$base/image_segmenter/selfie_multiclass_256x256/float32/latest/selfie_multiclass_256x256.tflite"
 echo "vendor files ready"

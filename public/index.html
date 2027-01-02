@@ -14,7 +14,7 @@
 
 <section id="start">
   <h1>Vanish Cam</h1>
-  <p>Put two fingers on your forehead, hold, vanish. The call ends.</p>
+  <p>Choose an exit in the camera panel. Only its gesture ends the call. Turn on Practice mode to try it safely.</p>
   <button id="startBtn" type="button">Start camera</button>
   <p id="startMsg" role="status"></p>
 </section>
@@ -26,24 +26,28 @@
     <span id="fps" class="dim"></span>
   </div>
   <div class="row dim" id="callText">Checking for a call</div>
+  <label class="row slider">Active exit <select id="exit"></select></label>
   <div class="row">
     <button id="scanBtn" type="button">Scan Room <kbd>S</kbd></button>
     <span class="dim" id="plateText" role="status">Learning the background</span>
   </div>
   <div class="row buttons">
-    <button id="testBtn" type="button" title="Plays the effect. Never ends the call.">Test vanish <kbd>V</kbd></button>
+    <button id="testBtn" type="button" title="Preview without ending the call">Test teleport <kbd>V</kbd></button>
+    <button id="beamBtn" type="button" title="Preview without ending the call">Test abduction <kbd>B</kbd></button>
     <button id="backBtn" type="button">Come back <kbd>R</kbd></button>
     <button id="armBtn" type="button">Disarm <kbd>A</kbd></button>
   </div>
   <label class="row"><input type="checkbox" id="practice"> Practice mode: vanish, but do not end the call</label>
   <label class="row"><input type="checkbox" id="liveBackground"> Keep background live while gone</label>
   <label class="row"><input type="checkbox" id="sound"> Sound</label>
-  <label class="row"><input type="checkbox" id="loose"> Loose detection: any two fingertips on the forehead</label>
   <label class="row"><input type="checkbox" id="debugToggle"> Show tracking <kbd>D</kbd> (the call sees it too)</label>
   <label class="row slider">Hold time <output id="holdOut"></output>
     <input type="range" id="hold" min="300" max="1500" step="50"></label>
-  <label class="row slider">Forehead zone size <output id="tolOut"></output>
-    <input type="range" id="tol" min="0.7" max="1.8" step="0.05"></label>
+  <div id="foreheadSettings">
+    <label class="row"><input type="checkbox" id="loose"> Loose detection: any two fingertips on the forehead</label>
+    <label class="row slider">Forehead zone size <output id="tolOut"></output>
+      <input type="range" id="tol" min="0.7" max="1.8" step="0.05"></label>
+  </div>
   <label class="row slider">Camera
     <select id="camera"></select></label>
   <div class="row dim" id="toast" role="status"></div>

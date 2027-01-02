@@ -2,11 +2,13 @@ import {
   FilesetResolver,
   FaceLandmarker,
   HandLandmarker,
+  PoseLandmarker,
   ImageSegmenter,
 } from './vendor/tasks-vision/vision_bundle.mjs';
-import { evaluateGesture, DEFAULTS, HAND } from './gesture.js';
+import { evaluateGesture, createReachTracker, DEFAULTS, HAND } from './gesture.js';
 import { createMachine, SEQUENCE_DEFAULTS } from './sequence.js';
 import { teleport } from './effects/teleport.js';
+import { abduction } from './effects/abduction.js';
 import { makeCanvas, smooth } from './drawing.js';
 import { roomGain } from './exposure.js';
 
@@ -50,8 +52,14 @@ const outCtx = out.getContext('2d', { alpha: false });
 const debugCanvas = $('debug');
 const debugCtx = debugCanvas.getContext('2d');
 
-const exits = { foreheadTouch: teleport };
+const bindings = {
+  foreheadTouch: { name: 'Teleport', prompt: 'Two fingers on forehead', track: trackForehead, effect: teleport },
+  handsRaised: { name: 'Alien abduction', prompt: 'Reach both arms straight up', track: trackArms, effect: abduction },
+};
+if (!Object.hasOwn(bindings, settings.gesture)) settings.gesture = 'foreheadTouch';
+const exits = Object.fromEntries(Object.entries(bindings).map(([id, binding]) => [id, binding.effect]));
 const machine = createMachine({ exits, holdMs: settings.holdMs });
+const reachTracker = createReachTracker();
 machine.setArmed(settings.armed);
 
 let W = 0;
@@ -96,6 +104,7 @@ function resetPlate() {
 
 function toggleScan() {
   if (!running || machine.state !== 'IDLE') return;
+  reachTracker.reset();
   // Cancelling a rescan keeps the previous capture intact.
   scanDeadline = scanDeadline ? 0 : performance.now() + 5000;
   showHud();
@@ -107,6 +116,7 @@ let roomReady = false;
 let mask = null;
 
 function allocate(width, height) {
+  reachTracker.reset();
   W = width;
   H = height;
   for (const canvas of [out, debugCanvas]) {
@@ -364,13 +374,37 @@ function render(snap) {
   }
 }
 
+function drawArm(ctx, arm, number) {
+  const { shoulder, elbow, wrist, ready } = arm;
+  ctx.strokeStyle = ctx.fillStyle = ready ? '#57d28b' : '#ffb454';
+  ctx.lineWidth = 4;
+  for (const [a, b] of [[shoulder, elbow], [elbow, wrist]]) {
+    if (!a || !b) continue;
+    ctx.beginPath();
+    ctx.moveTo(a.x * W, a.y * H);
+    ctx.lineTo(b.x * W, b.y * H);
+    ctx.stroke();
+  }
+  for (const joint of [shoulder, elbow, wrist]) {
+    if (!joint) continue;
+    ctx.beginPath();
+    ctx.arc(joint.x * W, joint.y * H, 7, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  if (shoulder) {
+    ctx.font = 'bold 22px Menlo, monospace';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(String(number), shoulder.x * W + 12, shoulder.y * H);
+  }
+}
+
 function drawDebug(gesture, snap) {
   const ctx = debugCtx;
   ctx.clearRect(0, 0, W, H);
   const frame = gesture.frame;
-  if (frame) {
+  if (frame && settings.gesture === 'foreheadTouch') {
     // The frame uses units of image height on both axes.
-    ctx.strokeStyle = gesture.match ? '#57d28b' : '#7fd4ff';
+    ctx.strokeStyle = gesture.id === 'foreheadTouch' ? '#57d28b' : '#7fd4ff';
     ctx.lineWidth = 3;
     ctx.beginPath();
     ctx.ellipse(
@@ -392,6 +426,7 @@ function drawDebug(gesture, snap) {
       [HAND.PINKY, '#9fb0ba'],
     ]) {
       const tip = hand[finger[3]];
+      if (!tip) continue;
       ctx.fillStyle = color;
       ctx.beginPath();
       ctx.arc(tip.x * W, tip.y * H, 7, 0, Math.PI * 2);
@@ -399,10 +434,16 @@ function drawDebug(gesture, snap) {
     }
   }
   const lines = [`${snap.state}  ${Math.round(snap.progress * 100)}%`];
-  if (!gesture.hasFace) lines.push('no face');
-  if (gesture.best) {
+  if (gesture.arms) {
+    for (const [i, arm] of gesture.arms.entries()) {
+      drawArm(ctx, arm, i + 1);
+      lines.push(`${arm.ready ? 'OK' : 'NO'} ${i + 1}: ${arm.hint || 'Ready'}`);
+    }
+  } else if (gesture.hasFace === false) {
+    lines.push('NO face in view');
+  } else if (gesture.best) {
     for (const [name, ok] of Object.entries(gesture.best.checks)) lines.push(`${ok ? 'yes' : 'NO '}  ${name}`);
-  } else if (gesture.hasFace) {
+  } else if (gesture !== NO_GESTURE) {
     lines.push('no hand');
   }
   ctx.font = '600 20px ui-monospace, Menlo, monospace';
@@ -410,9 +451,10 @@ function drawDebug(gesture, snap) {
   lines.forEach((line, i) => {
     const y = H - 30 * (lines.length - i) - 12;
     ctx.fillStyle = 'rgba(0, 0, 0, 0.6)';
-    ctx.fillRect(W - 250, y - 4, 238, 28);
+    const width = ctx.measureText(line).width + 16;
+    ctx.fillRect(W - width - 12, y - 4, width, 28);
     ctx.fillStyle = line.startsWith('NO') ? '#ff8a8f' : '#e8eef2';
-    ctx.fillText(line, W - 242, y);
+    ctx.fillText(line, W - width - 4, y);
   });
 }
 
@@ -499,6 +541,7 @@ async function refreshCall() {
 function handleEvents(events) {
   for (const event of events) {
     if (event === 'vanish') {
+      reachTracker.reset();
       buildRoom();
       playEffectSound(false);
     } else if (event === 'appear') {
@@ -517,7 +560,13 @@ function handleEvents(events) {
   }
 }
 
-function track(timestamp, now) {
+function trackArms(timestamp, now) {
+  if (!tasks.pose) return NO_GESTURE;
+  const result = tasks.pose.detectForVideo(video, timestamp);
+  return reachTracker.update(result.landmarks[0], W / H, now);
+}
+
+function trackForehead(timestamp, now) {
   let face = null;
   let hands = [];
   const faceResult = tasks.face.detectForVideo(video, timestamp);
@@ -537,7 +586,7 @@ function track(timestamp, now) {
   });
   gesture.hands = hands;
   if (gesture.frame) lastSpanPx = gesture.frame.span * H;
-  if (gesture.best && gesture.match) lastContact = gesture.best.contact;
+  if (gesture.id === 'foreheadTouch') lastContact = gesture.best.contact;
   return gesture;
 }
 
@@ -583,7 +632,7 @@ function processFrame() {
   if (watching) {
     // The placeholder from an effect state must not be reused: it would tell the machine the gesture was released.
     const skip = idle && lastGesture !== NO_GESTURE && frameCount % IDLE_TRACK_EVERY !== 0;
-    gesture = skip ? lastGesture : track(timestamp, now);
+    gesture = skip ? lastGesture : bindings[settings.gesture].track(timestamp, now);
   }
 
   // Follow the silhouette on every effect frame, even while the person is hidden.
@@ -730,7 +779,27 @@ async function loadTasks() {
     outputCategoryMask: false,
     outputConfidenceMasks: true,
   });
-  return { face, hands, segmenter };
+  return { fileset, face, hands, segmenter };
+}
+
+// Load Pose once on first selection. Never fall back to a different gesture
+// while the model is loading or unavailable.
+async function loadPoseIfSelected() {
+  if (settings.gesture !== 'handsRaised' || !tasks || tasks.pose || tasks.loadingPose) return;
+  tasks.loadingPose = true;
+  try {
+    tasks.pose = await createTask(PoseLandmarker, tasks.fileset, {
+      baseOptions: { modelAssetPath: './vendor/models/pose_landmarker_lite.task' },
+      runningMode: 'VIDEO',
+      numPoses: 1,
+    });
+  } catch (error) {
+    console.error('Arm tracking unavailable', error);
+    if (settings.gesture === 'handsRaised') toast('Run ./setup.sh and reload to enable arm tracking.');
+  } finally {
+    tasks.loadingPose = false;
+    refreshPanel();
+  }
 }
 
 async function start() {
@@ -743,6 +812,7 @@ async function start() {
     await startCamera();
     message.textContent = 'Loading the tracking models (about 5 seconds the first time)';
     tasks = tasks || (await loadTasks());
+    loadPoseIfSelected();
     running = true;
     $('start').hidden = true;
     $('hud').hidden = false;
@@ -808,9 +878,9 @@ function statusFor(snap, gesture) {
   if (!machine.armed && snap.state === 'IDLE') return ['off', 'Disarmed'];
   switch (snap.state) {
     case 'HOLDING':
-      return ['hold', 'Hold it'];
+      return ['hold', machine.effect === abduction ? 'Keep both arms up' : 'Hold it'];
     case 'VANISHING':
-      return ['gone', 'Vanishing'];
+      return ['gone', machine.effect === abduction ? 'Beaming up' : 'Vanishing'];
     case 'GONE':
       return ['gone', 'Gone'];
     case 'DONE':
@@ -818,9 +888,11 @@ function statusFor(snap, gesture) {
     case 'APPEARING':
       return ['hold', 'Returning'];
     default:
-      return gesture.hasFace
-        ? ['ready', 'Ready: two fingers on your forehead']
-        : ['', 'No face in view'];
+      if (settings.gesture === 'handsRaised' && !tasks.pose) {
+        return ['', tasks.loadingPose ? 'Loading arm tracking' : 'Arm tracking unavailable'];
+      }
+      if (gesture.hasFace === false) return ['', 'No face in view'];
+      return ['ready', bindings[settings.gesture].prompt];
   }
 }
 
@@ -834,7 +906,7 @@ function refreshPanel() {
   $('armBtn').firstChild.textContent = machine.armed ? 'Disarm ' : 'Arm ';
   $('scanBtn').disabled = machine.state !== 'IDLE';
   $('scanBtn').firstChild.textContent = scanDeadline ? 'Cancel ' : 'Scan Room ';
-  $('testBtn').disabled = !!scanDeadline;
+  $('testBtn').disabled = $('beamBtn').disabled = !!scanDeadline;
   if (scanDeadline) {
     const seconds = Math.ceil((scanDeadline - performance.now()) / 1000);
     $('statusText').textContent = 'Scanning room';
@@ -858,10 +930,10 @@ setInterval(() => {
   if (running && document.body.classList.contains('hud-on')) refreshCall();
 }, 5000);
 
-function testVanish() {
+function preview(id) {
   if (!running || scanDeadline) return;
   ensureAudio();
-  if (machine.trigger(performance.now())) skipHangup = true;
+  if (machine.trigger(performance.now(), id)) skipHangup = true;
 }
 
 function comeBack() {
@@ -872,6 +944,8 @@ function comeBack() {
 
 function toggleArmed() {
   settings.armed = !machine.armed;
+  reachTracker.reset();
+  lastGesture = NO_GESTURE;
   machine.setArmed(settings.armed);
   // Disarming before the hang-up cancels it and brings the person back.
   if (!settings.armed && (machine.state === 'VANISHING' || machine.state === 'GONE')) comeBack();
@@ -888,6 +962,30 @@ function setDebug(on) {
 }
 
 function bindPanel() {
+  const selector = $('exit');
+  for (const [id, binding] of Object.entries(bindings)) {
+    selector.add(new Option(binding.name, id));
+  }
+  selector.value = settings.gesture;
+  const showGestureSettings = () => {
+    $('foreheadSettings').hidden = settings.gesture !== 'foreheadTouch';
+  };
+  showGestureSettings();
+  selector.addEventListener('change', () => {
+    settings.gesture = selector.value;
+    loadPoseIfSelected();
+    selector.blur();
+    machine.cancelHold();
+    reachTracker.reset();
+    // Don't reuse a sample from the previous detector on a skipped tracking frame.
+    lastGesture = NO_GESTURE;
+    lastFace = null;
+    lastContact = null;
+    showGestureSettings();
+    saveSettings();
+    refreshPanel();
+  });
+
   const bindCheck = (id, key, apply) => {
     const input = $(id);
     input.checked = apply ? apply.read() : settings[key];
@@ -947,7 +1045,8 @@ function bindPanel() {
   });
 
   $('scanBtn').addEventListener('click', toggleScan);
-  $('testBtn').addEventListener('click', testVanish);
+  $('testBtn').addEventListener('click', () => preview('foreheadTouch'));
+  $('beamBtn').addEventListener('click', () => preview('handsRaised'));
   $('backBtn').addEventListener('click', comeBack);
   $('armBtn').addEventListener('click', toggleArmed);
   $('startBtn').addEventListener('click', start);
@@ -960,7 +1059,8 @@ function bindPanel() {
     // On a Hebrew, Russian or Greek layout the letter is not Latin. Use the key position there.
     if (!/^[a-z]$/.test(key) && event.code.startsWith('Key')) key = event.code.slice(3).toLowerCase();
     if (key === 's' && !event.repeat) toggleScan();
-    else if (key === 'v') testVanish();
+    else if (key === 'v') preview('foreheadTouch');
+    else if (key === 'b') preview('handsRaised');
     else if (key === 'r') comeBack();
     else if (key === 'a') toggleArmed();
     else if (key === 'd') setDebug(!settings.debug);
@@ -1016,11 +1116,12 @@ window.vanishCam = {
       scanning: !!scanDeadline,
       hasFace: lastGesture.hasFace,
       hands: (lastGesture.hands || []).length,
+      trackingArms: !!lastGesture.arms,
       maskReady: !!(mask && mask.ready),
       maskBox: mask ? mask.box : null,
       size: [W, H],
     };
   },
-  testVanish,
+  testVanish: () => preview('foreheadTouch'),
   comeBack,
 };

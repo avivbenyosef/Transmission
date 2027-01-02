@@ -8,7 +8,7 @@ PORT="${VANISH_PORT:-4747}"
 URL="http://127.0.0.1:$PORT/"
 PROFILE="$HOME/Library/Application Support/VanishCam/chrome-profile"
 
-[ -f public/vendor/tasks-vision/vision_bundle.mjs ] || ./setup.sh
+./setup.sh
 
 # True when the program that answers on the port is Vanish Cam, not something else.
 is_ours() {

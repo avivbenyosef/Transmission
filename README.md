@@ -4,12 +4,15 @@
 
 <h1 align="center">Transmission</h1>
 
-A webcam effect for macOS that lets you teleport out of a video call. Hold two
-fingers to your forehead. You dissolve into vertical streaks of light, the room
-stays on screen for a beat, and Transmission leaves the call.
+A webcam app for macOS with two ways to leave a video call. Hold two fingers
+to your forehead to dissolve into streaks of light, or reach both arms straight up
+to get pulled up by a tractor beam. The room stays on screen for a beat,
+then Transmission leaves the call.
 
-**Try it with `V` first.** The preview never hangs up. The gesture can leave
-a real call, even without OBS. You need OBS Virtual Camera for other people
+**Preview with `V` (teleport) or `B` (abduction).** Neither preview hangs up.
+Choose **Active exit** to enable one gesture at a time. The choice is saved.
+Outside Practice mode, the selected gesture can leave a real call, even
+without OBS. You need OBS Virtual Camera for other people
 to see you disappear.
 
 ## Demo
@@ -20,7 +23,7 @@ https://github.com/user-attachments/assets/81c0d150-ef71-4e22-b721-9cb4233501dc
 
 Requires macOS, Google Chrome, Python 3.9+, Node.js and npm. Run from Terminal
 in the project directory. On first launch, the script downloads MediaPipe and
-its face, hand and segmentation models. Subsequent launches use the local copies.
+its face, hand, pose and segmentation models. Subsequent launches use the local copies.
 
 ```sh
 ./run.sh
@@ -33,6 +36,12 @@ On first launch:
 3. When the panel says **Room locked**, sit back down and press `V` to preview.
 4. Turn on **Practice mode** and hold your index and middle fingertips against
    your forehead for about half a second. Curl your other fingers.
+5. After returning, select **Alien abduction** under **Active exit**.
+   Reach both arms straight up and hold until the beam lifts you.
+   Start with your shoulders and elbows visible. Your hands can go above
+   the frame. If the camera sees your elbows rise through the top edge,
+   it remembers the reach for up to 750 ms while your shoulders stay visible.
+   Finger position and palm direction don't matter.
 
 Keep the camera window open. Covering it with another window is fine, but
 minimizing it freezes the picture. Press `Ctrl+C` in Terminal to stop the server.
@@ -79,8 +88,12 @@ Confirm the **Will end** line in the panel before turning off **Practice mode**.
 
 ## Behavior and limits
 
-- `V` previews the effect, `R` brings you back, and `A` arms or disarms the
-  gesture. `D` shows tracking and `H` pins the panel. OBS captures both overlays.
+- `V` previews teleport, `B` previews abduction, `R` brings you back, and `A`
+  arms or disarms the selected gesture. Previews don't change the selection.
+- `D` shows tracking for the active exit. For abduction, each shoulder number
+  matches a hint. Green arms are ready; orange arms need adjustment.
+  **Reached overhead** means the tracker recognized an arm leaving through the top.
+  `H` pins the panel. OBS captures both overlays.
 - `S` starts a new scan or cancels the countdown. The scan stays in memory.
   Rescan after moving the camera, switching cameras or reloading the page.
   Without a scan, Transmission learns the visible background as you move.
@@ -112,6 +125,8 @@ public/
   gesture.js                 # Recognize gestures from landmarks
   sequence.js                # Hold, exit, hang-up event and return
   effects/teleport.js        # Teleport visuals, sound and animation durations
+  effects/abduction.js       # Tractor beam, lift and return
+  effects/abduction-sound.js # Synthesized beam hum and pitch sweep
   drawing.js                 # Shared canvas and interpolation helpers
   exposure.js                # Match the scan to the current room brightness
 test/
@@ -124,8 +139,8 @@ test/
 Chrome processes camera frames locally. The Python server listens on
 `127.0.0.1:4747` and handles call detection and hang-up requests.
 
-`exits` in `app.js` maps gesture IDs to effects. The first entry is the
-default for `V`. Switching gestures during a hold starts a fresh hold.
+`bindings` in `app.js` pairs each detector with its effect. Only the selected
+detector runs. Switching exits during a hold cancels that hold.
 Once the exit starts, the same effect plays through the return.
 
 Each effect supplies `vanishMs`, `appearMs`, `drawCharge`, `drawVanish`,
@@ -149,7 +164,8 @@ for `test/fixtures/person.y4m`, which isn't included in the repository.
 
 1. Scan the empty room, then press `V`. Check that the lighting stays consistent
    and no silhouette remains. Press `R` to return.
-2. In **Practice mode**, try the gesture. Confirm that you disappear and the
+2. Press `B` to check that only you lift off, then try both gestures in
+   **Practice mode**. Confirm that you disappear and the
    call stays connected.
 3. Select **OBS Virtual Camera** in a call preview. Cover the camera window
    without minimizing it and check that the picture keeps moving.

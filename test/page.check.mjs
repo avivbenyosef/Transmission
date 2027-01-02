@@ -129,6 +129,38 @@ try {
   await waitFor('back to idle', (s) => s.state === 'IDLE', 5000);
   check(true, 'come back returns to idle');
 
+  // Use the real keyboard shortcut and effect timings, not the slow teleport override.
+  check(await evaluate(`document.getElementById('exit').value === 'foreheadTouch'`),
+    'teleport is the default active exit');
+  await evaluate(`delete window.vanishCam.machine.options.vanishMs;
+    document.getElementById('toast').textContent = '';
+    window.dispatchEvent(new KeyboardEvent('keydown', {key:'b'})); true`);
+  await waitFor('abduction', (s) => s.state === 'VANISHING', 5000);
+  check(await evaluate(`(async () => window.vanishCam.machine.effect ===
+    (await import('./effects/abduction.js')).abduction)()`), 'B selects abduction');
+  await sleep(900);
+  console.log('shot', await shot('4-abduction'));
+  await waitFor('abduction preview done', (s) => s.state === 'DONE', 6000);
+  check(await evaluate(`/Test run: the call was not ended/.test(document.getElementById('toast').textContent)`),
+    'abduction preview does not end the call');
+  await evaluate('window.vanishCam.comeBack(); true');
+  await waitFor('abduction return', (s) => s.state === 'IDLE', 5000);
+  check(await evaluate(`document.getElementById('exit').value === 'foreheadTouch'`),
+    'preview leaves the active exit unchanged');
+  check(!(await snapshot()).trackingArms, 'preview does not activate pose tracking');
+  check(await evaluate(`(() => {
+    const selector = document.getElementById('exit');
+    selector.value = 'handsRaised';
+    selector.dispatchEvent(new Event('change'));
+    return document.getElementById('foreheadSettings').hidden &&
+      JSON.parse(localStorage.getItem('vanish-cam-settings')).gesture === 'handsRaised';
+  })()`), 'selecting abduction saves it and hides forehead controls');
+  await waitFor('arm tracking after switching exits', (s) => s.trackingArms);
+  await evaluate(`window.dispatchEvent(new KeyboardEvent('keydown', {key:'d'})); true`);
+  await sleep(300);
+  console.log('shot', await shot('5-arm-tracking'));
+  await evaluate(`window.dispatchEvent(new KeyboardEvent('keydown', {key:'d'})); true`);
+
   // Scan a green wall, then show the fixture with a changing light beside it.
   await evaluate(`(async () => {
     window.originalCamera = document.getElementById('cam').srcObject;
@@ -150,7 +182,8 @@ try {
     document.getElementById('cam').srcObject = wall.captureStream(25);
     await document.getElementById('cam').play();
   })()`);
-  await evaluate(`window.dispatchEvent(new KeyboardEvent('keydown', {key:'s'})); window.vanishCam.testVanish(); true`);
+  await evaluate(`window.dispatchEvent(new KeyboardEvent('keydown', {key:'s'}));
+    window.vanishCam.testVanish(); document.getElementById('beamBtn').click(); true`);
   const countdown = await snapshot();
   check(countdown.scanning && countdown.state === 'IDLE', 'scan blocks test effect');
   await waitFor('room locked', s => s.plateLocked && !s.scanning, 8000);
