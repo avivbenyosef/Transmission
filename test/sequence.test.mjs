@@ -1,12 +1,27 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createMachine, SEQUENCE_DEFAULTS } from '../public/sequence.js';
+import { teleport as teleportEffect } from '../public/effects/teleport.js';
 
 const teleport = { vanishMs: 40, appearMs: 30 };
 const fade = { vanishMs: 80, appearMs: 60 };
 const exits = { foreheadTouch: teleport, palm: fade };
 const setup = (options) => createMachine({
   exits, holdMs: 100, dropoutMs: 30, goneMs: 50, doneMs: 90, ...options,
+});
+
+test('teleport retains the original hold, exit, empty room and return timings', () => {
+  const machine = createMachine({ exits: { foreheadTouch: teleportEffect } });
+  machine.step(0, 'foreheadTouch');
+  assert.equal(machine.step(599, 'foreheadTouch').state, 'HOLDING');
+  assert.deepEqual(machine.step(600, 'foreheadTouch').events, ['vanish']);
+  assert.equal(machine.step(810, null).progress, 0.5);
+  assert.deepEqual(machine.step(1020, null).events, ['gone']);
+  assert.deepEqual(machine.step(2119, null).events, []);
+  assert.deepEqual(machine.step(2120, null).events, ['hangup']);
+  assert.deepEqual(machine.step(6120, null).events, ['appear']);
+  assert.equal(machine.step(6300, null).progress, 0.5);
+  assert.deepEqual(machine.step(6480, null).events, ['appeared']);
 });
 
 test('a held gesture emits each lifecycle event once, including hangup', () => {

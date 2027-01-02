@@ -50,7 +50,8 @@ const outCtx = out.getContext('2d', { alpha: false });
 const debugCanvas = $('debug');
 const debugCtx = debugCanvas.getContext('2d');
 
-const machine = createMachine({ exits: { foreheadTouch: teleport }, holdMs: settings.holdMs });
+const exits = { foreheadTouch: teleport };
+const machine = createMachine({ exits, holdMs: settings.holdMs });
 machine.setArmed(settings.armed);
 
 let W = 0;
@@ -346,17 +347,17 @@ function render(snap) {
   switch (snap.state) {
     case 'HOLDING':
       ctx.drawImage(video, 0, 0, W, H);
-      teleport.drawCharge(ctx, effectFrame(), snap.progress);
+      machine.effect.drawCharge(ctx, effectFrame(), snap.progress);
       break;
     case 'VANISHING':
-      teleport.drawVanish(ctx, effectFrame(), snap.progress);
+      machine.effect.drawVanish(ctx, effectFrame(), snap.progress);
       break;
     case 'GONE':
     case 'DONE':
       drawRoom(ctx);
       break;
     case 'APPEARING':
-      teleport.drawAppear(ctx, effectFrame(), snap.progress);
+      machine.effect.drawAppear(ctx, effectFrame(), snap.progress);
       break;
     default:
       ctx.drawImage(video, 0, 0, W, H);
@@ -430,7 +431,7 @@ function ensureAudio() {
 
 function playEffectSound(reverse) {
   if (!settings.sound || !audio || audio.state !== 'running') return;
-  teleport.playSound(audio, reverse, machine.duration(reverse ? 'APPEARING' : 'VANISHING'));
+  machine.effect.playSound(audio, reverse, machine.duration(reverse ? 'APPEARING' : 'VANISHING'));
 }
 
 // ---------- server calls ----------

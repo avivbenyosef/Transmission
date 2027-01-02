@@ -108,17 +108,30 @@ calls.py                     # Detect and leave calls on macOS
 public/
   index.html                 # Camera window and controls
   style.css                  # Preview and settings panel
-  app.js                     # Camera, room scan, rendering and sound
-  gesture.js                 # Landmark checks and effect timing
+  app.js                     # Camera, room scan, gesture bindings and call controls
+  gesture.js                 # Recognize gestures from landmarks
+  sequence.js                # Hold, exit, hang-up event and return
+  effects/teleport.js        # Teleport visuals, sound and animation durations
+  drawing.js                 # Shared canvas and interpolation helpers
   exposure.js                # Match the scan to the current room brightness
 test/
   gesture.test.mjs
+  sequence.test.mjs
   exposure.test.mjs
   page.check.mjs
 ```
 
 Chrome processes camera frames locally. The Python server listens on
 `127.0.0.1:4747` and handles call detection and hang-up requests.
+
+`exits` in `app.js` maps gesture IDs to effects. The first entry is the
+default for `V`. Switching gestures during a hold starts a fresh hold.
+Once the exit starts, the same effect plays through the return.
+
+Each effect supplies `vanishMs`, `appearMs`, `drawCharge`, `drawVanish`,
+`drawAppear` and `playSound`. Drawing methods receive a canvas context,
+the current frame (including `drawRoom` and `cutPerson`) and progress from
+0 to 1. Only `app.js` decides whether to act on a hang-up event.
 
 ## Checks
 
