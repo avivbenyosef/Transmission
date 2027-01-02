@@ -89,6 +89,71 @@ function smearUp(f, source, length) {
 }
 
 /**
+ * Fills two one-row images. `comb` is the opacity of each column: solid at t = 0, then soft lines that get
+ * thinner and fade. `light` is how much each column glows, which is most when its line is thin.
+ */
+function drawComb(f, t) {
+  const W = f.w;
+  const comb = f.combImage.data;
+  const light = f.lightImage.data;
+  const pitch = W / LINES;
+  for (let x = 0; x < W; x++) {
+    const distance = Math.abs(x / W - f.center) / f.half; // 1 at the edge of the body
+    const toEdge = Math.min(1, distance);
+    const local = clamp01((t - LINE_LAG * (1 - toEdge)) / (1 - LINE_LAG));
+    const position = x / pitch;
+    const offLine = Math.abs(position - Math.round(position)) * 2; // 0 on a line, 1 between two lines
+    const width = mix(1.5, LINE_MIN, smooth(0, 0.5, local));
+    const line = 1 - smooth(width - 0.4, width + 0.4, offLine);
+    comb[x * 4 + 3] = 255 * line * (1 - smooth(0.45, 1, local)) * (1 - smooth(1.15, 1.5, distance));
+    light[x * 4 + 3] = 255 * LINE_LIGHT * smooth(0.1, 0.55, local);
+  }
+  f.comb.ctx.putImageData(f.combImage, 0, 0);
+  f.light.ctx.putImageData(f.lightImage, 0, 0);
+}
+
+/** t = 0 shows the person untouched, t = 1 shows the empty room. */
+function drawVanish(ctx, frame, t) {
+  const { width: W, height: H, video, mask, drawRoom, cutPerson } = frame;
+  ctx.globalAlpha = 1;
+  ctx.globalCompositeOperation = 'source-over';
+  ctx.filter = 'none';
+  drawRoom(ctx);
+  if (t >= 1) return;
+  const f = effectCanvases(W, H);
+  followBody(f, mask);
+  const person = cutPerson();
+
+  const pull = Math.pow(t, 1.7);
+  const layer = smearUp(f, person, pull * H * 0.6);
+  drawComb(f, t);
+  layer.ctx.globalCompositeOperation = 'destination-in';
+  layer.ctx.drawImage(f.comb.canvas, 0, 0, W, H);
+
+  // The layer grows from the bottom edge of the frame, so the lines rise and stay rooted.
+  const height = H * (1 + pull * 0.35);
+  const narrow = 1 - smooth(0, 1, t) * 0.2;
+  const place = () => ctx.drawImage(layer.canvas, f.center * W * (1 - narrow), H - height, W * narrow, height);
+  place();
+
+  // The same lines again as added light.
+  layer.ctx.globalCompositeOperation = 'source-in';
+  layer.ctx.drawImage(f.light.canvas, 0, 0, W, H);
+  layer.ctx.globalCompositeOperation = 'source-over';
+  ctx.globalCompositeOperation = 'lighter';
+  place();
+  ctx.globalCompositeOperation = 'source-over';
+
+  // The live frame covers the first moments, so the switch to the cut-out cannot be seen.
+  const live = 1 - smooth(0, 0.12, t);
+  if (live > 0) {
+    ctx.globalAlpha = live;
+    ctx.drawImage(video, 0, 0, W, H);
+    ctx.globalAlpha = 1;
+  }
+}
+
+/**
  * Glow at the fingertips while the gesture is held. It tells you, and the call, that it is charging.
  * A soft point of light grows into a vertical line, which leads into the lines of the vanish.
  */
@@ -163,5 +228,13 @@ function playSound(audio, reverse, effectMs) {
   }
 }
 
-export const teleport = { drawCharge, playSound };
-export { effectCanvases, followBody, smearUp };
+export const teleport = {
+  vanishMs: 420,
+  appearMs: 360,
+  drawCharge,
+  drawVanish,
+  drawAppear(ctx, frame, progress) {
+    drawVanish(ctx, frame, 1 - progress);
+  },
+  playSound,
+};

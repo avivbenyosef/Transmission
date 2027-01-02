@@ -6,8 +6,8 @@ import {
 } from './vendor/tasks-vision/vision_bundle.mjs';
 import { evaluateGesture, DEFAULTS, HAND } from './gesture.js';
 import { createMachine, SEQUENCE_DEFAULTS } from './sequence.js';
-import { teleport, effectCanvases, followBody, smearUp } from './effects/teleport.js';
-import { makeCanvas, smooth, mix, clamp01 } from './drawing.js';
+import { teleport } from './effects/teleport.js';
+import { makeCanvas, smooth } from './drawing.js';
 import { roomGain } from './exposure.js';
 
 let token = document.querySelector('meta[name="vanish-token"]').content;
@@ -50,7 +50,7 @@ const outCtx = out.getContext('2d', { alpha: false });
 const debugCanvas = $('debug');
 const debugCtx = debugCanvas.getContext('2d');
 
-const machine = createMachine({ exits: { foreheadTouch: { vanishMs: 420, appearMs: 360 } }, holdMs: settings.holdMs });
+const machine = createMachine({ exits: { foreheadTouch: teleport }, holdMs: settings.holdMs });
 machine.setArmed(settings.armed);
 
 let W = 0;
@@ -323,11 +323,6 @@ function buildRoom() {
 
 // ---------- effect drawing ----------
 
-const LINES = 60;
-const LINE_LAG = 0.3; // how much later the center of the body leaves than its edges
-const LINE_MIN = 0.16; // thinnest half-width of a line, as a part of half the distance between lines
-const LINE_LIGHT = 0.65;
-
 function cutPerson() {
   const p = person.ctx;
   p.globalCompositeOperation = 'copy';
@@ -337,69 +332,7 @@ function cutPerson() {
     p.drawImage(mask.soft.canvas, 0, 0, W, H);
   }
   p.globalCompositeOperation = 'source-over';
-}
-
-/**
- * Fills two one-row images. `comb` is the opacity of each column: solid at t = 0, then soft lines that get
- * thinner and fade. `light` is how much each column glows, which is most when its line is thin.
- */
-function drawComb(f, t) {
-  const comb = f.combImage.data;
-  const light = f.lightImage.data;
-  const pitch = W / LINES;
-  for (let x = 0; x < W; x++) {
-    const distance = Math.abs(x / W - f.center) / f.half; // 1 at the edge of the body
-    const toEdge = Math.min(1, distance);
-    const local = clamp01((t - LINE_LAG * (1 - toEdge)) / (1 - LINE_LAG));
-    const position = x / pitch;
-    const offLine = Math.abs(position - Math.round(position)) * 2; // 0 on a line, 1 between two lines
-    const width = mix(1.5, LINE_MIN, smooth(0, 0.5, local));
-    const line = 1 - smooth(width - 0.4, width + 0.4, offLine);
-    comb[x * 4 + 3] = 255 * line * (1 - smooth(0.45, 1, local)) * (1 - smooth(1.15, 1.5, distance));
-    light[x * 4 + 3] = 255 * LINE_LIGHT * smooth(0.1, 0.55, local);
-  }
-  f.comb.ctx.putImageData(f.combImage, 0, 0);
-  f.light.ctx.putImageData(f.lightImage, 0, 0);
-}
-
-/** t = 0 shows the person untouched, t = 1 shows the empty room. */
-function drawVanish(ctx, t) {
-  ctx.globalAlpha = 1;
-  ctx.globalCompositeOperation = 'source-over';
-  ctx.filter = 'none';
-  drawRoom(ctx);
-  if (t >= 1) return;
-  const f = effectCanvases(W, H);
-  followBody(f, mask);
-  cutPerson();
-
-  const pull = Math.pow(t, 1.7);
-  const layer = smearUp(f, person.canvas, pull * H * 0.6);
-  drawComb(f, t);
-  layer.ctx.globalCompositeOperation = 'destination-in';
-  layer.ctx.drawImage(f.comb.canvas, 0, 0, W, H);
-
-  // The layer grows from the bottom edge of the frame, so the lines rise and stay rooted.
-  const height = H * (1 + pull * 0.35);
-  const narrow = 1 - smooth(0, 1, t) * 0.2;
-  const place = () => ctx.drawImage(layer.canvas, f.center * W * (1 - narrow), H - height, W * narrow, height);
-  place();
-
-  // The same lines again as added light.
-  layer.ctx.globalCompositeOperation = 'source-in';
-  layer.ctx.drawImage(f.light.canvas, 0, 0, W, H);
-  layer.ctx.globalCompositeOperation = 'source-over';
-  ctx.globalCompositeOperation = 'lighter';
-  place();
-  ctx.globalCompositeOperation = 'source-over';
-
-  // The live frame covers the first moments, so the switch to the cut-out cannot be seen.
-  const live = 1 - smooth(0, 0.12, t);
-  if (live > 0) {
-    ctx.globalAlpha = live;
-    ctx.drawImage(video, 0, 0, W, H);
-    ctx.globalAlpha = 1;
-  }
+  return person.canvas;
 }
 
 function effectFrame() {
@@ -416,14 +349,14 @@ function render(snap) {
       teleport.drawCharge(ctx, effectFrame(), snap.progress);
       break;
     case 'VANISHING':
-      drawVanish(ctx, snap.progress);
+      teleport.drawVanish(ctx, effectFrame(), snap.progress);
       break;
     case 'GONE':
     case 'DONE':
       drawRoom(ctx);
       break;
     case 'APPEARING':
-      drawVanish(ctx, 1 - snap.progress);
+      teleport.drawAppear(ctx, effectFrame(), snap.progress);
       break;
     default:
       ctx.drawImage(video, 0, 0, W, H);
