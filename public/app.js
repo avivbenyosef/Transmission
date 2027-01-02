@@ -6,7 +6,7 @@ import {
 } from './vendor/tasks-vision/vision_bundle.mjs';
 import { evaluateGesture, DEFAULTS, HAND } from './gesture.js';
 import { createMachine, SEQUENCE_DEFAULTS } from './sequence.js';
-import { teleport } from './effects/teleport.js';
+import { teleport, effectCanvases, followBody, smearUp } from './effects/teleport.js';
 import { makeCanvas, smooth, mix, clamp01 } from './drawing.js';
 import { roomGain } from './exposure.js';
 
@@ -323,75 +323,10 @@ function buildRoom() {
 
 // ---------- effect drawing ----------
 
-// The person is drawn out upward into thin vertical lines of light, from the outer edge of the body
-// to its center. Everything is a smooth function of t, so it also plays in reverse for the return.
-const LINES = 60; // lines across the full frame width
-// Copy distances of the upward blur, as parts of its length. Two even blurs of slightly different length are
-// applied one after the other. This gives a soft falloff, without double images of the face.
-const SMEAR_STEPS = [0.27, 0.135, 0.0675, 0.034, 0.23, 0.115, 0.0575, 0.029, 0.0145];
+const LINES = 60;
 const LINE_LAG = 0.3; // how much later the center of the body leaves than its edges
 const LINE_MIN = 0.16; // thinnest half-width of a line, as a part of half the distance between lines
 const LINE_LIGHT = 0.65;
-const LINE_TINT = [190, 232, 255];
-
-let fx = null; // canvases of the effect, made on first use and again when the frame size changes
-
-function effectCanvases() {
-  if (!fx || fx.w !== W || fx.h !== H) {
-    const comb = makeCanvas(W, 1);
-    const light = makeCanvas(W, 1);
-    fx = {
-      w: W,
-      h: H,
-      smear: [makeCanvas(W, H), makeCanvas(W, H)],
-      comb,
-      combImage: comb.ctx.createImageData(W, 1),
-      light,
-      lightImage: light.ctx.createImageData(W, 1),
-      center: 0.5,
-      half: 0.25,
-      usedAt: -Infinity,
-    };
-    for (let i = 0; i < W * 4; i += 4) fx.lightImage.data.set(LINE_TINT, i);
-  }
-  return fx;
-}
-
-/**
- * Finds the middle column of the body and its half-width from the mask. The width is measured outward from
- * the middle to the first empty column, so false patches elsewhere in the frame do not count. Later frames follow slowly, so a jump in the mask does not move the lines.
- */
-function followBody(f) {
-  let center = 0.5;
-  let half = 0.25;
-  if (mask && mask.ready && mask.box) {
-    const { w, h } = mask;
-    const data = mask.softImage.data;
-    const columns = new Float32Array(w);
-    let total = 0;
-    for (let y = 0; y < h; y += 4) {
-      for (let x = 0; x < w; x++) columns[x] += data[(y * w + x) * 4 + 3];
-    }
-    for (const sum of columns) total += sum;
-    if (total > 0) {
-      let seen = 0;
-      let middle = 0;
-      while (middle < w - 1 && (seen += columns[middle]) < total / 2) middle++;
-      const empty = columns[middle] * 0.04;
-      let left = middle;
-      let right = middle;
-      while (left > 0 && columns[left - 1] > empty) left--;
-      while (right < w - 1 && columns[right + 1] > empty) right++;
-      center = (left + right + 1) / 2 / w;
-      half = Math.max(0.06, (right - left + 1) / 2 / w);
-    }
-  }
-  const now = performance.now();
-  const k = now - f.usedAt > 300 ? 1 : 0.2;
-  f.center = mix(f.center, center, k);
-  f.half = mix(f.half, half, k);
-  f.usedAt = now;
-}
 
 function cutPerson() {
   const p = person.ctx;
@@ -402,24 +337,6 @@ function cutPerson() {
     p.drawImage(mask.soft.canvas, 0, 0, W, H);
   }
   p.globalCompositeOperation = 'source-over';
-}
-
-/** Averages copies of the source along a vertical path of about `length` pixels that points up. */
-function smearUp(f, source, length) {
-  let from = source;
-  let to = null;
-  SMEAR_STEPS.forEach((step, pass) => {
-    to = f.smear[pass % 2];
-    to.ctx.globalCompositeOperation = 'copy';
-    to.ctx.globalAlpha = 0.5;
-    to.ctx.drawImage(from, 0, 0);
-    to.ctx.globalCompositeOperation = 'lighter';
-    to.ctx.drawImage(from, 0, -step * length);
-    to.ctx.globalAlpha = 1;
-    to.ctx.globalCompositeOperation = 'source-over';
-    from = to.canvas;
-  });
-  return to;
 }
 
 /**
@@ -452,8 +369,8 @@ function drawVanish(ctx, t) {
   ctx.filter = 'none';
   drawRoom(ctx);
   if (t >= 1) return;
-  const f = effectCanvases();
-  followBody(f);
+  const f = effectCanvases(W, H);
+  followBody(f, mask);
   cutPerson();
 
   const pull = Math.pow(t, 1.7);
